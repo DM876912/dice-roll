@@ -21,6 +21,16 @@ extends RefCounted
 ## A chain is the initial roll plus up to this many extra rolls.
 const MAX_EXPLOSIONS := 3
 
+## How many times a single die may land (come to rest and report a face)
+## in one round. Two = the throw out of the inventory strip, plus one
+## re-throw of the die once it's sitting in the arena.
+##
+## This is what keeps a round finite. Without a cap, a die in the arena
+## could be picked up and thrown forever, and since a die keeps its best
+## landing the player could farm points indefinitely — which would make
+## the coin economy meaningless.
+const MAX_LANDINGS := 2
+
 # Per-variant stat definitions.
 #   stat_name  — short label shown under the inventory slot
 #   stat_text  — full sentence, shown in the slot tooltip
@@ -136,6 +146,84 @@ static func evaluate(variant_id: String, face_value: int) -> Dictionary:
 	score = maxi(score, 0)
 
 	return {"score": score, "notes": notes}
+
+
+## Average score of one landing of this variant's die, including explosion
+## chains. For a plain die it's the mean of the six face scores. For an
+## exploding die, every exploding roll adds another throw's worth of
+## expected score, up to the chain cap.
+##
+## The shop prices dice against this number — see dice_shop.gd.
+static func expected_value(variant_id: String) -> float:
+	var dist := landing_distribution(variant_id)
+	var total := 0.0
+	for score in dist.keys():
+		total += float(score) * float(dist[score])
+	return total
+
+
+## The full set of scores a single landing of this die can produce, as
+## {score: probability}. Enumerated exactly, so ember's long explosion
+## chains show up as real possibilities rather than being averaged away.
+##
+## This is the backbone of the shop: expected value, best-of-N value and
+## the odds of any given score all fall out of this one distribution.
+static func landing_distribution(variant_id: String) -> Dictionary:
+	var explode_face := int(get_rules(variant_id).get("explode_on", 0))
+	var dist: Dictionary = {}
+	_expand_distribution(variant_id, explode_face, 0.0, 1.0, 0, dist)
+	return dist
+
+
+## Recursive worker for landing_distribution. Walks every possible chain of
+## faces, tracking the running score and the probability of reaching it.
+static func _expand_distribution(
+	variant_id: String,
+	explode_face: int,
+	acc_score: float,
+	prob: float,
+	depth: int,
+	dist: Dictionary
+) -> void:
+	for face in range(1, 7):
+		var score := float(evaluate(variant_id, face)["score"])
+		var new_prob := prob / 6.0
+		# The chain continues while the exploding face comes up, up to the
+		# cap: the first face plus MAX_EXPLOSIONS extra rolls.
+		if face == explode_face and depth < MAX_EXPLOSIONS:
+			_expand_distribution(
+				variant_id, explode_face, acc_score + score, new_prob, depth + 1, dist
+			)
+		else:
+			var total := acc_score + score
+			dist[total] = float(dist.get(total, 0.0)) + new_prob
+
+
+## Expected score of the BEST of `n` landings of this die.
+##
+## This is the number that actually matters in a round: a die keeps its best
+## landing, so its expected contribution is the expected maximum, not the
+## expected average. Two landings of a plain d6 are worth 4.25 apiece, not
+## 3.5 — hunting for a better face is real value.
+static func best_of_expected_value(variant_id: String, n: int) -> float:
+	if n <= 1:
+		return expected_value(variant_id)
+	var dist := landing_distribution(variant_id)
+	# dp[value] = probability that the best landing so far is exactly `value`.
+	# Scores are never negative, so 0 is a safe identity for "no landings yet".
+	var dp := {0.0: 1.0}
+	for _i in n:
+		var next_dp: Dictionary = {}
+		for best_so_far in dp.keys():
+			for score in dist.keys():
+				var best := maxf(float(best_so_far), float(score))
+				var p := float(dp[best_so_far]) * float(dist[score])
+				next_dp[best] = float(next_dp.get(best, 0.0)) + p
+		dp = next_dp
+	var total := 0.0
+	for value in dp.keys():
+		total += float(value) * float(dp[value])
+	return total
 
 
 ## Format a number with an explicit sign ("+2" / "-3").

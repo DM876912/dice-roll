@@ -5,7 +5,7 @@ extends Control
 # so the layout lives in code, not in scattered .tscn nodes. Easier to
 # iterate on while the design is in flux.
 
-const GAME_SCENE := "res://World.tscn"
+const GAME_SCENE := "res://shop.tscn"
 
 # Size of the custom-art slot placeholder. The real title art will replace
 # this rect — leaving it as a clearly-bordered empty zone for now so it's
@@ -97,6 +97,16 @@ func _build_menu() -> void:
 	subtitle.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main_vbox.add_child(subtitle)
+
+	# --- Progress ------------------------------------------------------------
+	# Coins and round number, so the menu shows how far the run has got.
+	# The shop is where you spend them.
+	var progress := Label.new()
+	progress.text = "Round %d  ·  %d coins" % [RunState.round_number, RunState.coins]
+	progress.add_theme_font_size_override("font_size", 15)
+	progress.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
+	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_main_vbox.add_child(progress)
 
 	# --- Art placeholder -----------------------------------------------------
 	# Where Daniel's custom art will go. Solid border (StyleBoxFlat in Godot 4

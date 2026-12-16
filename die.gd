@@ -89,9 +89,44 @@ var _pre_drag_transform: Transform3D = Transform3D.IDENTITY
 # drag, world refunds the slot and frees the die.
 var _inventory_slot_index: int = -1
 
+# Which loadout slot this die belongs to, permanently. Unlike
+# _inventory_slot_index (which is cleared once the drag ends), this survives
+# re-throws from the arena — the world needs it to attribute each landing to
+# the right slot's score. -1 means the die wasn't spawned from the strip.
+var slot_index: int = -1
+
 # Set to false at the start of each toss; flipped to true after roll_finished
 # fires, so we emit exactly once per roll even though `sleeping` stays true.
 var _emitted_for_current_roll: bool = false
+
+# --- Landing bookkeeping (round scoring) -------------------------------------
+#
+# A "landing" is one time this die comes to rest and reports a face. The
+# throw out of the inventory strip is landing one; every re-throw of a die
+# already sitting in the arena is one more.
+#
+# A die keeps its BEST landing. Re-throwing can therefore only ever improve
+# a die, never make it worse — so hunting for a better face is always a
+# good call, and the only cost of a re-throw is the landing it spends.
+#
+# max_landings caps how many landings a die gets, which is what stops a die
+# from being farmed for points by throwing it over and over.
+var max_landings: int = 2
+
+# The score of each landing this die has recorded this round.
+var _landing_scores: Array[int] = []
+
+# The best of those landings — the only number that counts toward the round
+# score.
+var best_score: int = 0
+
+# Whether the most recent landing actually counted. False once the die has
+# used up its landings and is locked.
+var last_landing_counted: bool = true
+
+# True while the Space-key debug roll is in flight. A debug roll is a
+# testing tool, not a throw, so it must not spend a landing.
+var _debug_roll: bool = false
 
 # --- Explosion chain state ----------------------------------------------------
 
@@ -220,9 +255,62 @@ func _resolve_settle() -> void:
 	# Chain complete — report it as a single roll.
 	if _chain_faces.size() > 1:
 		_chain_notes.append("%d-roll chain" % _chain_faces.size())
+	_record_landing(_chain_score, _debug_roll)
 	roll_finished.emit(_chain_score, _chain_faces.duplicate(), _chain_notes)
 	print("[die] rolled ", _chain_faces, " -> ", _chain_score, " ", _chain_notes)
 	_reset_chain()
+
+
+# Record a landing and update the die's best score.
+#
+# Returns true if the landing counted. Once a die has used all of its
+# landings it is locked: it can still be picked up and thrown (it's a
+# physical die in a physical arena), but the result no longer changes the
+# round score.
+#
+# `is_debug` landings don't count at all — the Space-key debug roll is a
+# testing tool, not a throw.
+func _record_landing(score: int, is_debug: bool = false) -> bool:
+	if is_debug:
+		last_landing_counted = false
+		return false
+	if _landing_scores.size() >= max_landings:
+		last_landing_counted = false
+		_chain_notes.append("locked")
+		return false
+	_landing_scores.append(score)
+	if score > best_score:
+		best_score = score
+	last_landing_counted = true
+	return true
+
+
+# How many landings this die has used this round.
+func landing_count() -> int:
+	return _landing_scores.size()
+
+
+# Whether this die still has a landing to give. A locked die is done.
+func can_land() -> bool:
+	return _landing_scores.size() < max_landings
+
+
+# --- Re-throw budget ---------------------------------------------------------
+
+# Set by world.gd. Called when the player grabs a die that has already
+# landed to re-throw it. Returns true if the round has a retry left to
+# spend; false means the budget is gone and the die stays put.
+var retry_request: Callable = Callable()
+
+
+# Set by world.gd. Called when a re-throw is canceled (right-click), so the
+# spent retry goes back in the pot.
+var retry_refund: Callable = Callable()
+
+
+# True while a grabbed re-throw is holding a retry from the round's budget.
+# Cleared if the throw actually happens.
+var _holding_retry: bool = false
 
 
 # If the player grabbed the die while an explosion chain was still in
@@ -231,6 +319,7 @@ func _resolve_settle() -> void:
 func _finalize_pending_chain() -> void:
 	if _chain_faces.is_empty():
 		return
+	_record_landing(_chain_score)
 	roll_finished.emit(_chain_score, _chain_faces.duplicate(), _chain_notes)
 	_reset_chain()
 
@@ -302,9 +391,23 @@ func start_inventory_drag(screen_pos: Vector2, slot_index: int) -> void:
 
 
 func _start_drag(screen_pos: Vector2, hit_world_pos: Vector3):
+	# A die that has used up its landings is done — it can't score again, so
+	# don't let the player pick it up and then wonder why nothing changed.
+	if not can_land():
+		return
 	# Grabbing a die mid-chain (an explosion still tumbling) ends the chain
-	# and banks the points it already earned.
+	# and banks the points it already earned. This happens BEFORE the retry
+	# check below, because banking the chain can turn a die that hasn't
+	# landed yet into one that has — and a die that's already landed needs a
+	# retry to be thrown again.
 	_finalize_pending_chain()
+	# A die that already landed needs a re-throw. Retries are a shared
+	# round-wide budget, so this is a real decision: is this die worth one
+	# of the round's few retries? If the budget's gone, the die stays put.
+	if landing_count() > 0:
+		if retry_request.is_valid() and not retry_request.call():
+			return
+		_holding_retry = true
 	_inventory_slot_index = -1  # arena origin, not inventory-spawned
 	_pre_drag_transform = global_transform
 	# Full 3D offset from die center to the actual hit point on the collision
@@ -333,6 +436,8 @@ func _end_drag():
 	var was_inventory := _inventory_slot_index >= 0
 	_dragging = false
 	_inventory_slot_index = -1  # drag is over; right-click is no-op from here on
+	# The throw happened, so the retry it was holding is spent for good.
+	_holding_retry = false
 	var impulse: Vector3
 	if _drag_velocity.length() >= min_release_speed:
 		impulse = _drag_velocity * toss_strength
@@ -383,6 +488,12 @@ func _cancel_drag():
 		return
 
 	# Arena cancel: restore the die to its exact pre-drag pose, locked.
+	# The retry this grab was holding goes back in the pot — the player
+	# never actually threw it.
+	if _holding_retry:
+		_holding_retry = false
+		if retry_refund.is_valid():
+			retry_refund.call()
 	freeze = true
 	_emitted_for_current_roll = true
 	global_transform = _pre_drag_transform
@@ -474,6 +585,7 @@ func get_top_value() -> int:
 # torque. Click on a side → yaw. Click near center → mostly linear, little spin.
 # No randomness anywhere.
 func _toss(impulse: Vector3):
+	_debug_roll = false
 	freeze = false
 	# Wake the body so the new impulse actually takes effect. Without this,
 	# `sleeping` carries over from the previous settle and the next-frame
@@ -498,6 +610,7 @@ func _toss(impulse: Vector3):
 # flip around +X so the die pitches toward the camera and gives some visual
 # motion. Both paths are fully deterministic — no randomness anywhere.
 func _toss_inventory(drag_velocity: Vector3) -> void:
+	_debug_roll = false
 	freeze = false
 	sleeping = false
 	_emitted_for_current_roll = false
@@ -538,6 +651,9 @@ func _toss_inventory(drag_velocity: Vector3) -> void:
 
 func _roll():
 	# Keyboard "press Space to roll in place" — kept as a quick test alternate.
+	# It's a debug tool, not a throw: it doesn't spend a landing, so it can't
+	# be used to farm points.
+	_debug_roll = true
 	_emitted_for_current_roll = false
 	sleeping = false
 	freeze = false

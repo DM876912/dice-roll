@@ -1,20 +1,30 @@
 # Dice Roll
 
-A simple 3D dice-tossing game in Godot 4.7. Six dice start in an inventory strip at the bottom of the screen — click and drag from a slot to throw the die into the arena, where it bounces, tumbles, and scores off whatever face ends up pointing up. Dice that land in the arena stay there and physically collide with each other.
+A 3D dice-tossing game in Godot 4.7 with a progression loop: **throw dice → score points → earn coins → buy better dice → choose which six to bring next round.**
+
+A round: six dice sit in the strip at the bottom of the screen. Click and drag from a slot to throw the die into the arena, where it bounces, tumbles, and scores off whatever face ends up pointing up. Dice that land in the arena stay there and physically collide with each other. You can pick a landed die up and throw it again — but re-throws are limited, and which dice get one is your call.
 
 ## Running
 
-Open the project in Godot 4.7+ (Jolt Physics, Forward+ renderer) and press **F5**. The main menu loads first; press **PLAY** (or Space / Enter) to enter the game.
+Open the project in Godot 4.7+ (Jolt Physics, Forward+ renderer) and press **F5**. The main menu loads first; press **PLAY** (or Space / Enter) to enter the shop, then **START ROUND** to play.
+
+### Tests
+
+```
+godot --headless res://tests/test_economy.tscn
+```
+
+80 assertions across the stat layer, the run state, the arena's scoring and the shop. Exits non-zero on failure.
 
 ## Controls
 
 | Action | Input |
 |---|---|
 | Pick up a die from an inventory slot and toss it into the arena | Left-click + drag from a slot |
-| Pick up and re-toss a die already in the arena | Left-click + drag on the die |
+| Pick up and re-toss a die already in the arena (costs one of the round's re-throws) | Left-click + drag on the die |
 | Cancel a throw mid-drag (arena: die returns to rest pose, inventory: slot is refunded, die disappears). Once the left mouse is released, the throw is committed — right-click does nothing post-release | Right-click |
-| Refill the inventory (arena dice + score are kept) | **R** |
-| Roll in place (debug alternate, random rotation) | **Space** |
+| End the round, get paid, and go to the shop | **R**, or the **END ROUND** button |
+| Roll in place (debug alternate, random rotation — doesn't score) | **Space** |
 
 ### Main Menu
 
@@ -23,9 +33,29 @@ Open the project in Godot 4.7+ (Jolt Physics, Forward+ renderer) and press **F5*
 | Start the game | **PLAY** button, **Space**, or **Enter** |
 | Quit | **QUIT** button |
 
+## The Loop
+
+This is the part that makes it a game rather than a toy.
+
+**A round.** Each round has a **target** (20 in round 1, rising 5 a round to a cap of 45). Throw your dice until you hit it, then end the round.
+
+**Re-throws are a shared budget.** Each die gets two landings: the throw from the strip, plus one re-throw of the die once it's sitting in the arena. But re-throws come from a **shared budget of 3 for the whole round** — so you can't re-throw all six dice, you have to pick which ones deserve a second chance. That's the round's one real decision.
+
+**A die keeps its best landing.** Re-throwing can only improve a die, never make it worse, so hunting for a better face is free of risk. The cost is the re-throw itself.
+
+**Dice can't be farmed.** A die that has used both its landings is locked — pick it up and it won't score again. Without that cap, a die in the arena could be thrown forever and the coin economy would mean nothing.
+
+**Getting paid.** Hit the target and you advance to the next round and collect `score + 20 + 5 × (round − 1)` coins. Miss it and you keep the points you scored but stay on the same round — the shop is still open, so you can buy a better die and try again.
+
+**The shop.** Coins buy dice. Each die costs more than the last copy of itself (1×, 1.5×, 2× the base price), so stacking one flavour is a luxury.
+
+**The loadout is the actual strategy.** You own whatever you've bought; you bring exactly six. Owning a great die is worthless if you can't bring it, so the loadout screen is where the real choice happens — and your dice's expected value is shown right there so you can compare.
+
+**Refined hands** (one-off, 180 coins) buys every round one extra re-throw.
+
 ## Goal
 
-Score points by rolling the dice. Reach the target (default 20) and a "You win this round!" message fades in at the center of the screen. Score keeps accumulating past the target — press **R** to refill the inventory without resetting the score or the dice already in play.
+Score points by rolling the dice. Reach the round's target and a "Target reached!" message fades in at the center of the screen. End the round whenever you want — hitting the target is what advances you.
 
 ## Main Menu
 
@@ -156,10 +186,21 @@ die.gd              — die physics: drag-toss from arena OR inventory, face
 dice_variants.gd    — appearance variant registry (body + pip materials per
                       variant); the single place to add a new look
 dice_stats.gd       — stat layer registry (scoring rules per variant) plus
-                      the evaluate() function that turns a face into a score
-world.gd            — HUD, inventory strip (6 slots, one variant each, stat
-                      name shown under each), audio subsystem, target/win
-                      logic, die lifecycle, R-to-refill-inventory
+                      the evaluate() function that turns a face into a score,
+                      landing_distribution() (exact score distribution) and
+                      best_of_expected_value() (expected score of the best
+                      of N landings)
+dice_shop.gd        — shop registry: what each die costs, and the price
+                      escalation for extra copies
+run_state.gd        — autoload "RunState": coins, owned dice, loadout,
+                      round number, target, save/load to user://. The single
+                      source of truth for progression
+world.gd            — HUD, inventory strip (6 slots, one die each), audio
+                      subsystem, round scoring (per-slot best landings), the
+                      shared re-throw budget, end-of-round payout
+shop.gd             — the between-rounds hub: round report, dice catalog,
+                      collection, loadout editor, upgrades
+tests/              — headless test suite (80 assertions)
 sounds/             — placeholder SFX (synthesized WAVs, swappable):
                       select.wav (UI click), impact.wav (die contact thud),
                       score.wav (settle chime)
@@ -169,7 +210,7 @@ icon.svg            — project icon
 
 ## How It Works
 
-- **Inventory drag:** the bottom-center strip holds six slots, each containing a die of a different appearance variant. Each slot's button is labeled with its variant name and tinted with that variant's accent color, so the lineup is readable at a glance. Click and hold on a slot, drag across the arena to aim, and release to throw. Spawning uses the same cursor-projection math as an arena drag — the die appears at drag height (5.0) directly under your cursor on release-mouse-down, then tracks your cursor as you aim. The slot becomes empty ("used") on press; right-click while left is still held refunds the slot and the die disappears without scoring. Once left is released the throw is committed — whatever the die lands on is what you get. Release uses a dedicated toss-feel path — see the next bullet.
+- **Inventory drag:** the bottom-center strip holds six slots, one die each, taken from the player's loadout. Each slot's button is labeled with its variant name and tinted with that variant's accent color, so the lineup is readable at a glance. Click and hold on a slot, drag across the arena to aim, and release to throw. Spawning uses the same cursor-projection math as an arena drag — the die appears at drag height (5.0) directly under your cursor on release-mouse-down, then tracks your cursor as you aim. The slot becomes empty ("used") on press; right-click while left is still held refunds the slot and the die disappears without scoring. Once left is released the throw is committed — whatever the die lands on is what you get. Release uses a dedicated toss-feel path — see the next bullet.
 - **Variants:** the die spawned from a slot wears that slot's variant. The variant is set on the die *before* it enters the tree, so `die._ready()` has the materials in place for the first rendered frame. `variant_id` has a setter that re-applies the materials on change, so a live die can be re-dressed at runtime. An unknown variant id falls back to `classic` rather than erroring.
 - **Stats:** the variant's stat converts the landed face into the score that's actually added to the total. The face on the die and the points it scores are now two different numbers — a gold die landing on a 6 shows `6 → 10`. The inventory strip shows each slot's stat name directly under the variant name, so the player can compare options before choosing which die to throw (and the tooltip carries the full rule).
 - **Inventory toss feel:** inventory-spawned dice have `_grab_offset = Vector3.ZERO` because the cursor can't grab off-axis from a 2D button. That means `apply_impulse(impulse, offset)` produces zero torque (r × F = 0 × F = 0) and the die would just slide straight down. Instead, on release we set `linear_velocity = drag_velocity + upward lift` and spin around the axis perpendicular to drag in the XZ plane (the natural end-over-end tumble axis for a horizontal throw). Spin magnitude scales with drag speed and is capped so whip-fast throws don't go orbital. Drop-in-place (no real drag) still gets the lift + a default forward flip around +X so the die visibly tumbles. All deterministic — no randomness.
@@ -177,8 +218,12 @@ icon.svg            — project icon
 - **Drop-in-place (arena):** if the cursor barely moved between grab and release (drag-end speed < `min_release_speed`, default 50 u/s), the toss falls back to a small downward impulse (`min_release_force`, default 5 N·s) applied at the grab point. A top-corner grab flips the die; a dead-center grab drops flat. Inventory throws don't hit this path — they have their own toss-feel handler above. Fully deterministic — no randomness.
 - **Cross-die collision:** all dice share the default collision layer / mask (layer 1, mask 1), so dice that land in the arena physically bounce off each other on impact. No special collision setup required.
 - **Bounce:** the die has a `physics_material_override` (bounce 0.3, friction 0.5) so impacts feel alive instead of landing dead. Tune in the inspector on `die.tscn`.
-- **Score detection:** when the die settles (RigidBody3D `sleeping = true`), each face's local normal is rotated into world space via `global_transform.basis` and the one with the highest dot product to `Vector3.UP` is the top face. That face is then run through the variant's stat layer (`dice_stats.gd`) to get the score. Each die's score is additive into the total — and re-throwing the same die produces another score (each toss arms the signal afresh). See the Stat Layer section for the full scoring order and the explosion-chain rule.
-- **HUD:** `CanvasLayer` with a `PanelContainer` (top-left score + last roll), a target panel (top-right), a controls legend (top-left under the score), a centered `Label` for the win message, and the inventory strip (bottom-center, six variant-labeled slot buttons). The win message tweens `modulate:a` from 0 → 1 → 0 over 4.4s when the score first crosses the target.
+- **Score detection:** when the die settles (RigidBody3D `sleeping = true`), each face's local normal is rotated into world space via `global_transform.basis` and the one with the highest dot product to `Vector3.UP` is the top face. That face is then run through the variant's stat layer (`dice_stats.gd`) to get the score. See the Stat Layer section for the full scoring order and the explosion-chain rule.
+- **Round scoring:** the score is the sum of each *slot's* best landing, not a running total of every throw. `die.gd` tracks its own landings (`_landing_scores`, `best_score`) and reports them; `world.gd` keeps `_slot_best` per slot and sums it. A worse re-throw therefore can't lower the score, and a die that has used both its landings is locked — `_record_landing` refuses it, so points can't be farmed by throwing one die forever.
+- **Re-throw budget:** retries are a shared round-wide pool (`_retries_left`), not per-die. A die asks the world for one via the `retry_request` callable before it can be picked up, and hands it back via `retry_refund` if the throw is canceled with right-click. The die's own `max_landings` (2) is the second, independent cap.
+- **Progression:** `run_state.gd` is an autoload (`RunState`) so coins, ownership, loadout and round number survive scene changes. It saves to `user://dice_roll_save.json` as JSON and repairs itself on load — a hand-edited or corrupt save can't produce an impossible loadout.
+- **Shop:** `shop.gd` builds its whole UI in code (same pattern as `main_menu.gd`). Buying goes through `RunState.buy_die()`, which charges the escalating copy price and refuses if you can't afford it. The loadout editor adds and removes dice by id, bounded by what you own and by the six-slot limit.
+- **HUD:** `CanvasLayer` with a `PanelContainer` (top-left score + last roll + per-die breakdown), a target panel (top-right, with coins and re-throws left), a controls legend, a centered `Label` for the target-reached message, an **END ROUND** button (bottom-right) and the inventory strip (bottom-center, six slot buttons). The win message tweens `modulate:a` from 0 → 1 → 0 over 4.4s when the score first crosses the target.
 - **Audio:** three non-positional `AudioStreamPlayer`s (not `AudioStreamPlayer3D` — the camera is fixed, so spatialization doesn't add anything). Streams are loaded from `res://sounds/{select,impact,score}.wav` at runtime via `load()`, so a missing wav degrades to a no-op rather than crashing. Trigger points:
   - **select** — fires on `button_down` of any inventory slot. Sharp 1500 Hz click with a 6 ms exp decay.
   - **impact** — connected to each die's `body_entered` signal. Die.tscn sets `contact_monitor = true` + `max_contacts_reported = 4`. Low thud (120/250/80 Hz with brown-noise overlay) with a 70 ms exp decay. Globally throttled to one sound per 70 ms (`IMPACT_COOLDOWN_MS`) so a chaotic roll doesn't drown the score chime — two dice colliding at the same instant register as one impact (single physical event).

@@ -1,17 +1,31 @@
 extends Node3D
+## The arena — one round of Dice Roll.
+##
+## A round: you have six dice in your loadout (chosen in the shop). Throw
+## them into the arena, each one landing on a face worth points. You can
+## re-throw a die that's already sitting in the arena to try for a better
+## face — a die keeps its BEST landing, so a re-throw can only help.
+##
+## Each die gets a limited number of landings (see DiceStats.MAX_LANDINGS
+## and die.gd's max_landings), which is what keeps a round finite: you
+## can't farm points by throwing the same die forever.
+##
+## When you've thrown what you want, end the round. Hit the target and you
+## advance to the next round and get paid; miss it and you keep what you
+## scored but stay put — the shop is still open, so you can buy better dice
+## and try again.
 
 const DIE_SCENE = preload("res://die.tscn")
 const DiceVariants = preload("res://dice_variants.gd")
 const DiceStats = preload("res://dice_stats.gd")
-const TARGET_SCORE := 20
+const SHOP_SCENE := "res://shop.tscn"
 const WIN_FADE_IN := 0.4
 const WIN_FADE_OUT := 4.0
 const INVENTORY_SIZE := 6
 
-# Which appearance variant each inventory slot provides. Index 0 = slot 1.
-# Editable in the inspector so the lineup can be rearranged without touching
-# code — the roster of available variants lives in dice_variants.gd.
-# Slots beyond the end of this array fall back to "classic".
+# Fallback lineup, used only when RunState has no loadout (e.g. running
+# World.tscn on its own in the editor without the autoload). During normal
+# play the loadout comes from the shop — the player's own dice.
 @export var inventory_variants: Array[String] = [
 	"bone",
 	"obsidian",
@@ -54,20 +68,46 @@ var _inventory_stat_labels: Array[Label] = []
 # and can be picked up + re-tossed indefinitely.
 var _arena_dice: Array[RigidBody3D] = []
 
+# Each slot's best landing so far. A die keeps its best landing, so this is
+# the per-die contribution to the round score — and the sum of it is the
+# round score.
+var _slot_best: Array[int] = []
+
+# Whether a slot's die has landed at all yet. Separate from _slot_best
+# because a die CAN land on a worth-zero face (glass shatters on a 1), and
+# "landed a 0" reads very differently from "hasn't landed yet".
+var _slot_filled: Array[bool] = []
+
 var _total_score: int = 0
 var _last_roll: int = 0
+var _last_faces: Array[int] = []
+var _last_notes: Array[String] = []
+
+# How many re-throws the player has left this round. SHARED across all six
+# dice — that's the point. A die keeps its best landing, so a re-throw can
+# only help; if every die could re-throw freely, the round would be decided
+# by patience rather than by the player's choice of dice. A small shared
+# budget means the player has to pick which dice deserve a second chance.
+var _retries_left: int = 0
+
 var _won: bool = false
+var _target: int = 20
+var _round_over: bool = false
 var _total_label: Label
 var _last_label: Label
+var _breakdown_label: Label
 var _target_label: Label
+var _coins_label: Label
+var _retries_label: Label
 var _win_label: Label
+var _end_button: Button
 
 # --- Audio --------------------------------------------------------------------
 # Three SFX triggers, each with its own AudioStreamPlayer (so e.g. an impact
 # thud doesn't restart the score chime mid-ring). All non-positional because
-# the camera is fixed and the sound design doesn't need spatial cues for the
-# level of feedback we want. Streams are loaded at runtime via load() so a
-# missing wav file doesn't crash the game — the player just becomes a no-op.
+# the camera is fixed and the sound design doesn't need spatial cues for
+# the level of feedback we want. Streams are loaded at runtime via load() so
+# a missing wav file doesn't crash the game — the player just becomes a no-op.
 
 var _audio_select: AudioStreamPlayer
 var _audio_impact: AudioStreamPlayer
@@ -86,8 +126,13 @@ var _last_impact_time_ms: int = 0
 func _ready() -> void:
 	for i in INVENTORY_SIZE:
 		_inventory_available.append(true)
+		_slot_best.append(0)
+		_slot_filled.append(false)
+	_target = RunState.current_target()
+	_retries_left = RunState.retries_per_round()
 	_build_audio()
 	_build_hud()
+	_update_hud()
 	# Note: no auto-spawn — arena starts empty. Dice enter the arena only
 	# through inventory slot clicks.
 
@@ -142,17 +187,43 @@ func _build_hud() -> void:
 	_last_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 	score_vbox.add_child(_last_label)
 
+	# Per-die breakdown — which slot contributed what. Without this the
+	# player can't see why the score is what it is, and can't compare a
+	# die's landing against the ones next to it.
+	_breakdown_label = Label.new()
+	_breakdown_label.text = "Dice: —"
+	_breakdown_label.add_theme_font_size_override("font_size", 14)
+	_breakdown_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+	score_vbox.add_child(_breakdown_label)
+
 	# --- Target panel (top-right) --------------------------------------------
 	# For PRESET_TOP_RIGHT, both anchors are 1.0 so the panel grows leftward
 	# from the right edge — `offset_right = -margin.x` is the margin.
 	var target_panel := _create_panel(Control.PRESET_TOP_RIGHT, Vector2(16, 16))
 	hud_layer.add_child(target_panel)
 
+	var target_vbox := VBoxContainer.new()
+	target_vbox.add_theme_constant_override("separation", 4)
+	target_panel.add_child(target_vbox)
+
 	_target_label = Label.new()
-	_target_label.text = "Target: %d" % TARGET_SCORE
+	_target_label.text = "Target: %d" % _target
 	_target_label.add_theme_font_size_override("font_size", 28)
 	_target_label.add_theme_color_override("font_color", Color.WHITE)
-	target_panel.add_child(_target_label)
+	target_vbox.add_child(_target_label)
+
+	_coins_label = Label.new()
+	_coins_label.text = "Coins: 0"
+	_coins_label.add_theme_font_size_override("font_size", 20)
+	_coins_label.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
+	target_vbox.add_child(_coins_label)
+
+	# --- Re-throw budget ----------------------------------------------------
+	_retries_label = Label.new()
+	_retries_label.text = "Re-throws left: 0"
+	_retries_label.add_theme_font_size_override("font_size", 16)
+	_retries_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+	target_vbox.add_child(_retries_label)
 
 	# --- Controls panel (top-center, just above inventory) ------------------
 	# Moved here from bottom-left now that the inventory strip occupies the
@@ -165,15 +236,45 @@ func _build_hud() -> void:
 	controls_panel.add_child(controls_vbox)
 	for line in [
 		"Click + drag an inventory slot to throw",
-		"Left click pick up a die in the arena",
+		"Left click pick up a die in the arena to re-throw",
 		"Right click cancel throw (refunds slot)",
-		"R to refill inventory",
+		"R to end the round and go to the shop",
 	]:
 		var lbl := Label.new()
 		lbl.text = line
 		lbl.add_theme_font_size_override("font_size", 14)
 		lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 		controls_vbox.add_child(lbl)
+
+	# --- End round button (bottom-right) ------------------------------------
+	# The round doesn't end on its own — the player decides when they've
+	# thrown enough. This is the main action of the round, so it gets a
+	# button rather than a keybinding buried in the legend.
+	var end_panel := PanelContainer.new()
+	end_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	end_panel.anchor_left = 1.0
+	end_panel.anchor_right = 1.0
+	end_panel.offset_left = -260.0
+	end_panel.offset_right = -16.0
+	end_panel.offset_top = -76.0
+	end_panel.offset_bottom = -16.0
+	var end_style := StyleBoxFlat.new()
+	end_style.bg_color = Color(0, 0, 0, 0.55)
+	end_style.set_corner_radius_all(10)
+	end_style.set_content_margin_all(14)
+	end_panel.add_theme_stylebox_override("panel", end_style)
+	hud_layer.add_child(end_panel)
+
+	var end_vbox := VBoxContainer.new()
+	end_vbox.add_theme_constant_override("separation", 6)
+	end_panel.add_child(end_vbox)
+
+	_end_button = Button.new()
+	_end_button.text = "END ROUND"
+	_end_button.custom_minimum_size = Vector2(220, 48)
+	_end_button.add_theme_font_size_override("font_size", 20)
+	_end_button.pressed.connect(_on_end_round_pressed)
+	end_vbox.add_child(_end_button)
 
 	# --- Inventory strip (bottom-center) -------------------------------------
 	# Six slot buttons that spawn arena dice. Filled slots show their slot
@@ -280,7 +381,7 @@ func _build_hud() -> void:
 	hud_layer.add_child(win_container)
 
 	_win_label = Label.new()
-	_win_label.text = "You win this round!"
+	_win_label.text = "Target reached!"
 	_win_label.add_theme_font_size_override("font_size", 56)
 	_win_label.add_theme_color_override("font_color", Color(1, 0.85, 0.2))  # warm gold
 	_win_label.modulate.a = 0.0  # hidden until win
@@ -320,13 +421,16 @@ func _create_panel(preset: int, margin: Vector2) -> PanelContainer:
 
 # --- Input --------------------------------------------------------------------
 
-# Press R to refill the inventory. Arena dice + score are untouched.
+# Press R to end the round and head to the shop. Arena dice + score are
+# kept until the round actually ends.
 func _unhandled_input(event: InputEvent) -> void:
+	if _round_over:
+		return
 	if event is InputEventKey \
 			and event.pressed \
 			and not event.echo \
 			and event.keycode == KEY_R:
-		_respawn_inventory()
+		_on_end_round_pressed()
 		get_viewport().set_input_as_handled()
 
 
@@ -337,6 +441,8 @@ func _unhandled_input(event: InputEvent) -> void:
 # immediately; if the player cancels the drag with right-click, the slot is
 # refunded by _on_inventory_drag_canceled.
 func _on_inventory_slot_pressed(slot_index: int) -> void:
+	if _round_over:
+		return
 	if slot_index < 0 or slot_index >= INVENTORY_SIZE:
 		return
 	if not _inventory_available[slot_index]:
@@ -353,12 +459,23 @@ func _spawn_die_for_inventory(slot_index: int) -> RigidBody3D:
 	# Set the variant BEFORE the die enters the tree — die._ready() applies
 	# the variant's materials, and _ready() fires during add_child().
 	die.set("variant_id", _variant_id_for_slot(slot_index))
+	# Which loadout slot this die belongs to. Set before the die enters the
+	# tree so it's there from the first landing.
+	die.set("slot_index", slot_index)
+	# How many landings this die gets. The refined-hands upgrade buys every
+	# die one more.
+	die.set("max_landings", RunState.landings_per_die())
+	# Hook the die into the round's shared re-throw budget. The die asks
+	# before it's picked up (can I have a retry?) and hands it back if the
+	# throw is canceled with right-click.
+	die.set("retry_request", Callable(self, "_request_retry"))
+	die.set("retry_refund", Callable(self, "_refund_retry"))
 	add_child(die)
 	# Position the die at its slot's drop point initially; start_inventory_drag
 	# will snap it to the cursor in the same frame.
 	die.global_position = inventory_drop_positions[slot_index]
 	_arena_dice.append(die)
-	die.roll_finished.connect(_on_die_rolled)
+	die.roll_finished.connect(_on_die_rolled.bind(die))
 	# body_entered fires on each physical contact (die-floor, die-wall,
 	# die-die). Connected here so arena dice spawned from inventory picks
 	# trigger impact sounds. _on_die_impact handles the global throttle,
@@ -414,12 +531,16 @@ func _update_slot_ui(slot_index: int) -> void:
 		stat_label.modulate.a = 1.0 if _inventory_available[slot_index] else 0.3
 
 
-# Variant id for an inventory slot. Slots past the end of the configured
-# lineup fall back to "classic" so a short array can never crash the game.
+# Variant id for an inventory slot. The player's loadout decides what each
+# slot holds; the exported lineup is only a fallback for a world scene run
+# without the RunState autoload.
 func _variant_id_for_slot(slot_index: int) -> String:
-	if slot_index < 0 or slot_index >= inventory_variants.size():
-		return "classic"
-	return inventory_variants[slot_index]
+	var loadout: Array[String] = RunState.loadout
+	if slot_index >= 0 and slot_index < loadout.size():
+		return loadout[slot_index]
+	if slot_index >= 0 and slot_index < inventory_variants.size():
+		return inventory_variants[slot_index]
+	return "classic"
 
 
 # Display name for an inventory slot's variant.
@@ -427,27 +548,82 @@ func _variant_name_for_slot(slot_index: int) -> String:
 	return DiceVariants.get_display_name(_variant_id_for_slot(slot_index))
 
 
-# R-key: refill the inventory. Arena dice and score keep going — this is a
-# pure resource reset, not a round reset.
-func _respawn_inventory() -> void:
-	for i in INVENTORY_SIZE:
-		_inventory_available[i] = true
-		_update_slot_ui(i)
+# --- Re-throw budget ----------------------------------------------------------
+
+# Called by a die when the player grabs one that's already landed, asking
+# for permission to re-throw it. Returns false when the round's budget is
+# spent — the die then refuses to be picked up, so the player gets clear
+# feedback ("no re-throws left") rather than a die that silently does
+# nothing.
+func _request_retry() -> bool:
+	if _retries_left <= 0:
+		return false
+	_retries_left -= 1
+	_update_hud()
+	return true
 
 
-# --- Score / win --------------------------------------------------------------
+# Called by a die whose re-throw was canceled with right-click. The retry
+# it was holding goes back in the pot.
+func _refund_retry() -> void:
+	_retries_left += 1
+	_update_hud()
 
-func _on_die_rolled(score: int, faces: Array[int], notes: Array[String]) -> void:
-	_total_score += score
+
+# --- Score / round ------------------------------------------------------------
+
+func _on_die_rolled(score: int, faces: Array[int], notes: Array[String], die) -> void:
+	# The die is the authority on its own landings. If the landing didn't
+	# count (the die is locked, or it was a debug roll) nothing changes.
+	if not die.last_landing_counted:
+		return
+	# A die keeps its BEST landing, so the score for a slot only ever goes
+	# up. Re-throwing a good die can't cost the player anything.
+	var slot_index: int = die.slot_index
+	if slot_index >= 0 and slot_index < _slot_best.size():
+		_slot_filled[slot_index] = true
+		if die.best_score > _slot_best[slot_index]:
+			_slot_best[slot_index] = die.best_score
+			_total_score = _sum_slot_best()
 	_last_roll = score
-	_total_label.text = "Score: %d" % _total_score
-	_last_label.text = _format_last_roll(faces, score, notes)
+	_last_faces = faces
+	_last_notes = notes
+	_update_hud()
 	play_score_sound()  # one chime per settled die; multiple can overlap
 
 	# Trigger the win fade once, the first time we cross the target.
-	if not _won and _total_score >= TARGET_SCORE:
+	if not _won and _total_score >= _target:
 		_won = true
 		_show_win_message()
+
+
+# Sum of every slot's best landing — the round score.
+func _sum_slot_best() -> int:
+	var total := 0
+	for value in _slot_best:
+		total += value
+	return total
+
+
+# Refresh every score-related label.
+func _update_hud() -> void:
+	_total_label.text = "Score: %d / %d" % [_total_score, _target]
+	_last_label.text = _format_last_roll(_last_faces, _last_roll, _last_notes)
+	_breakdown_label.text = _format_breakdown()
+	_coins_label.text = "Coins: %d" % RunState.coins
+	_retries_label.text = "Re-throws left: %d" % _retries_left
+
+
+# The per-slot breakdown line: each slot's best landing, in slot order.
+# Slots that haven't landed yet show a dash.
+func _format_breakdown() -> String:
+	var parts: Array[String] = []
+	for i in _slot_best.size():
+		if not _slot_filled[i]:
+			parts.append("—")
+		else:
+			parts.append(str(_slot_best[i]))
+	return "Dice: " + " · ".join(parts)
 
 
 # Build the "Last roll" line. Shows the face(s) that landed and what the
@@ -485,6 +661,39 @@ func _show_win_message() -> void:
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tween.tween_property(_win_label, "modulate:a", 0.0, WIN_FADE_OUT) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+
+
+# --- Ending the round ---------------------------------------------------------
+
+# End the round: pay the player, advance if they hit the target, and send
+# them to the shop.
+#
+# Hitting the target advances the round number (so the next round's target
+# is higher). Missing it means the round number stands and you get to go
+# shopping for better dice — the coins you scored are still yours, so a
+# bad round still moves you forward.
+func _on_end_round_pressed() -> void:
+	if _round_over:
+		return
+	_round_over = true
+
+	var payout := _total_score
+	var cleared := _total_score >= _target
+	if cleared:
+		payout = RunState.round_payout(_total_score, RunState.round_number)
+		RunState.advance_round()
+	else:
+		payout = _total_score
+	RunState.add_coins(payout)
+	RunState.save_game()
+
+	# Hand off to the shop. The shop reads the score/result back off
+	# RunState for its "round complete" banner.
+	RunState.last_round_score = _total_score
+	RunState.last_round_target = _target
+	RunState.last_round_cleared = cleared
+	RunState.last_round_payout = payout
+	get_tree().change_scene_to_file(SHOP_SCENE)
 
 
 # --- Audio triggers ---------------------------------------------------------
