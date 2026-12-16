@@ -1,5 +1,21 @@
 extends RigidBody3D
 
+const DiceVariants = preload("res://dice_variants.gd")
+const DiceStats = preload("res://dice_stats.gd")
+
+# --- Appearance variant -------------------------------------------------------
+
+# Which appearance variant this die wears. Tier 1 variants are appearance
+# only — the mesh, collision shape, face count and face values are all
+# identical no matter which variant is set. The variant id maps to a pair of
+# surface materials in dice_variants.gd, which get applied to the mesh at
+# startup (see _apply_variant).
+#
+# Set from world.gd via `set("variant_id", ...)` before the die enters the
+# tree, so the right materials are in place on the first rendered frame.
+@export var variant_id: String = "classic":
+	set = _set_variant_id
+
 # --- Drag-and-toss tuning (visible in the inspector) ---------------------------
 
 # Y-plane the die floats along while you drag it. Camera looks down on it.
@@ -77,7 +93,22 @@ var _inventory_slot_index: int = -1
 # fires, so we emit exactly once per roll even though `sleeping` stays true.
 var _emitted_for_current_roll: bool = false
 
-signal roll_finished(value)
+# --- Explosion chain state ----------------------------------------------------
+
+# Some variants explode: a 6 scores, then the die tumbles again and the
+# chain continues (up to DiceStats.MAX_EXPLOSIONS extra rolls). The chain
+# reports as ONE roll_finished event carrying the accumulated score, so the
+# world scores it once and the player hears one chime.
+var _chain_score: int = 0
+var _chain_faces: Array[int] = []
+var _chain_notes: Array[String] = []
+
+# Emitted when the die settles.
+#   score — points this roll is worth AFTER the variant's stat is applied
+#   faces — the raw face(s) that landed, in order. One entry for a normal
+#           roll; several for an explosion chain.
+#   notes — human-readable explanation of what the stat did
+signal roll_finished(score: int, faces: Array[int], notes: Array[String])
 # Fired when an inventory-origin drag is canceled (right-click). The world
 # handler frees this die and refunds the slot.
 signal inventory_drag_canceled(slot_index: int)
@@ -86,6 +117,49 @@ signal inventory_drag_canceled(slot_index: int)
 
 func _ready():
 	start_pos = global_position
+	_apply_variant()
+
+
+# Setter for variant_id — re-applies the materials whenever the variant
+# changes, so a die can be re-dressed at runtime (not just at spawn).
+func _set_variant_id(value: String) -> void:
+	variant_id = value
+	if is_inside_tree():
+		_apply_variant()
+
+
+# Apply the appearance variant's materials to the die's mesh.
+#
+# The imported GLB mesh has two surfaces:
+#   0 = "Dice" — the body
+#   1 = "Hole" — the recessed pip cavities
+# They're separate surfaces, which is what makes it possible to dress the
+# body and the pips independently without touching Blender. We override the
+# materials per-surface (set_surface_override_material) rather than using
+# material_override, which would paint every surface the same color and
+# make the pips disappear.
+func _apply_variant() -> void:
+	var definition: Dictionary = DiceVariants.get_definition(variant_id)
+	var mesh_instance := _find_mesh_instance(self)
+	if mesh_instance == null or mesh_instance.mesh == null:
+		return
+	var surface_count := mesh_instance.mesh.get_surface_count()
+	if surface_count > 0:
+		mesh_instance.set_surface_override_material(0, definition["body"])
+	if surface_count > 1:
+		mesh_instance.set_surface_override_material(1, definition["pips"])
+
+
+# Depth-first search for the first MeshInstance3D in the subtree. The mesh
+# lives inside the instanced GLB, so it isn't a direct child of the die.
+func _find_mesh_instance(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D:
+		return node as MeshInstance3D
+	for child in node.get_children():
+		var found := _find_mesh_instance(child)
+		if found != null:
+			return found
+	return null
 
 
 # Global input — catches left-release anywhere on screen while dragging,
@@ -116,11 +190,77 @@ func _process(delta):
 	if _dragging:
 		_update_drag(delta)
 	elif not freeze and not _emitted_for_current_roll and sleeping:
-		# Die has settled after a toss — emit the value exactly once.
-		_emitted_for_current_roll = true
-		var value := get_top_value()
-		roll_finished.emit(value)
-		print("[die] rolled ", value)
+		# Die has settled after a toss — resolve it through the stat layer.
+		_resolve_settle()
+
+
+# Resolve a settled die: read the face, apply the variant's stat, and either
+# emit the roll or continue an explosion chain.
+func _resolve_settle() -> void:
+	_emitted_for_current_roll = true
+	var face := get_top_value()
+	var result: Dictionary = DiceStats.evaluate(variant_id, face)
+	var score: int = result["score"]
+	var notes: Array = result["notes"]
+
+	_chain_score += score
+	_chain_faces.append(face)
+	for note in notes:
+		_chain_notes.append(str(note))
+
+	# Does this variant explode on the face that just landed? If so, score it
+	# and tumble again instead of reporting — the chain keeps going until a
+	# non-exploding face lands or the chain cap is reached.
+	var explode_face := DiceStats.explode_face(variant_id)
+	if explode_face > 0 and face == explode_face and _chain_faces.size() <= DiceStats.MAX_EXPLOSIONS:
+		_chain_notes.append("explodes")
+		_rethrow()
+		return
+
+	# Chain complete — report it as a single roll.
+	if _chain_faces.size() > 1:
+		_chain_notes.append("%d-roll chain" % _chain_faces.size())
+	roll_finished.emit(_chain_score, _chain_faces.duplicate(), _chain_notes)
+	print("[die] rolled ", _chain_faces, " -> ", _chain_score, " ", _chain_notes)
+	_reset_chain()
+
+
+# If the player grabbed the die while an explosion chain was still in
+# flight, finalize the chain so the points earned so far aren't silently
+# lost. A no-op when no chain is pending.
+func _finalize_pending_chain() -> void:
+	if _chain_faces.is_empty():
+		return
+	roll_finished.emit(_chain_score, _chain_faces.duplicate(), _chain_notes)
+	_reset_chain()
+
+
+# Tumble the die again for an explosion chain. Unlike the Space debug roll
+# this does NOT teleport the die back to its start position — it tumbles
+# where it lies, with a small impulse so it lands on a new face.
+func _rethrow() -> void:
+	freeze = false
+	sleeping = false
+	# Re-arm the settle check so the next landing is detected.
+	_emitted_for_current_roll = false
+
+	transform.basis = Basis(Vector3.RIGHT, randf_range(0, 2 * PI)) * transform.basis
+	transform.basis = Basis(Vector3.UP, randf_range(0, 2 * PI)) * transform.basis
+	transform.basis = Basis(Vector3.FORWARD, randf_range(0, 2 * PI)) * transform.basis
+
+	var throw_vector := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+	angular_velocity = throw_vector * roll_strength / 2
+	# A little lift so the die has airtime to settle flat on a face rather
+	# than teetering on an edge.
+	apply_central_impulse(throw_vector * roll_strength * 0.5 + Vector3.UP * 3.0)
+
+
+# Clear the explosion chain. Called at the start of every fresh toss so a
+# previous chain can never leak its score into the next throw.
+func _reset_chain() -> void:
+	_chain_score = 0
+	_chain_faces = []
+	_chain_notes = []
 
 # --- Drag ---------------------------------------------------------------------
 
@@ -162,6 +302,9 @@ func start_inventory_drag(screen_pos: Vector2, slot_index: int) -> void:
 
 
 func _start_drag(screen_pos: Vector2, hit_world_pos: Vector3):
+	# Grabbing a die mid-chain (an explosion still tumbling) ends the chain
+	# and banks the points it already earned.
+	_finalize_pending_chain()
 	_inventory_slot_index = -1  # arena origin, not inventory-spawned
 	_pre_drag_transform = global_transform
 	# Full 3D offset from die center to the actual hit point on the collision
@@ -259,7 +402,17 @@ func _update_drag(delta: float):
 	if delta > 0:
 		_drag_velocity = (grab_world - _prev_grab_pos) / delta
 	_prev_grab_pos = grab_world
-	global_position = die_pos
+	# Kinematic move with collision: the die is `freeze = true` during drag,
+	# so setting `global_position` directly teleports past walls without any
+	# physics check — on release, gravity pushed the embedded die out the
+	# far side of the arena and it fell off the map. `move_and_collide`
+	# queries the physics space along the desired motion and stops the body
+	# at the first solid surface. Works on a frozen RigidBody3D because it
+	# operates at the physics-server level (no simulation needed). Drag still
+	# feels snappy because we're still moving the full requested distance per
+	# frame — we just stop short if a wall is in the way.
+	var motion: Vector3 = die_pos - global_position
+	move_and_collide(motion)
 
 
 # Project a screen-space mouse position onto the horizontal Y = drag_height plane.
@@ -327,6 +480,7 @@ func _toss(impulse: Vector3):
 	# settle check fires immediately, double-counting the previous score.
 	sleeping = false
 	_emitted_for_current_roll = false  # arm the signal for this new toss
+	_reset_chain()  # a fresh toss starts a fresh explosion chain
 	apply_impulse(impulse, _grab_offset)
 
 
@@ -347,6 +501,7 @@ func _toss_inventory(drag_velocity: Vector3) -> void:
 	freeze = false
 	sleeping = false
 	_emitted_for_current_roll = false
+	_reset_chain()
 
 	var drag_xz := Vector3(drag_velocity.x, 0, drag_velocity.z)
 	var drag_speed := drag_xz.length()
@@ -386,6 +541,7 @@ func _roll():
 	_emitted_for_current_roll = false
 	sleeping = false
 	freeze = false
+	_reset_chain()
 	transform.origin = start_pos
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO

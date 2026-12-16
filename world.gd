@@ -1,10 +1,25 @@
 extends Node3D
 
 const DIE_SCENE = preload("res://die.tscn")
+const DiceVariants = preload("res://dice_variants.gd")
+const DiceStats = preload("res://dice_stats.gd")
 const TARGET_SCORE := 20
 const WIN_FADE_IN := 0.4
 const WIN_FADE_OUT := 4.0
 const INVENTORY_SIZE := 6
+
+# Which appearance variant each inventory slot provides. Index 0 = slot 1.
+# Editable in the inspector so the lineup can be rearranged without touching
+# code — the roster of available variants lives in dice_variants.gd.
+# Slots beyond the end of this array fall back to "classic".
+@export var inventory_variants: Array[String] = [
+	"bone",
+	"obsidian",
+	"gold",
+	"crimson",
+	"glass",
+	"ember",
+]
 
 # --- Inventory configuration --------------------------------------------------
 
@@ -27,6 +42,9 @@ const INVENTORY_SIZE := 6
 var _inventory_available: Array[bool] = []
 # HUD button refs, in slot-index order. Set in _build_hud.
 var _inventory_buttons: Array[Button] = []
+# The stat-name label under each slot button. Kept in sync with the buttons
+# so a spent slot can be dimmed along with its button.
+var _inventory_stat_labels: Array[Label] = []
 
 # --- Arena state -------------------------------------------------------------
 
@@ -166,11 +184,13 @@ func _build_hud() -> void:
 	inventory_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	inventory_panel.anchor_left = 0.5
 	inventory_panel.anchor_right = 0.5
-	# Sized for 6 × 80px slots + 5 × 8px gaps + 2 × 16px content margin = 552 wide.
+	# Sized for 6 × 100px slots + 5 × 8px gaps + 2 × 16px content margin = 672 wide.
+	# Height fits a 60px slot button + the stat label beneath it, plus the
+	# panel's own 16px content margins.
 	# Anchored on the horizontal center so the strip stays centered at any window size.
-	inventory_panel.offset_left = -276.0
-	inventory_panel.offset_right = 276.0
-	inventory_panel.offset_top = -112.0
+	inventory_panel.offset_left = -336.0
+	inventory_panel.offset_right = 336.0
+	inventory_panel.offset_top = -128.0
 	inventory_panel.offset_bottom = -16.0
 	hud_layer.add_child(inventory_panel)
 
@@ -185,24 +205,41 @@ func _build_hud() -> void:
 	inventory_panel.add_theme_stylebox_override("panel", inv_style)
 
 	for i in INVENTORY_SIZE:
+		# Each slot is a VBox: the button on top, the stat name underneath.
+		# The stat name is always visible (not just in a tooltip) because the
+		# whole point of a stat layer is that the player can compare their
+		# options before choosing which die to throw.
+		var slot_column := VBoxContainer.new()
+		slot_column.add_theme_constant_override("separation", 2)
+		inventory_container.add_child(slot_column)
+
 		var slot := Button.new()
-		slot.custom_minimum_size = Vector2(80, 80)
-		slot.text = str(i + 1)
-		slot.add_theme_font_size_override("font_size", 36)
+		var variant_id := _variant_id_for_slot(i)
+		slot.custom_minimum_size = Vector2(100, 60)
+		slot.text = _variant_name_for_slot(i)
+		slot.tooltip_text = "%s — %s: %s" % [
+			DiceVariants.get_display_name(variant_id),
+			DiceStats.get_stat_name(variant_id),
+			DiceStats.get_stat_text(variant_id),
+		]
+		slot.add_theme_font_size_override("font_size", 14)
 		slot.add_theme_color_override("font_color", Color.WHITE)
 		slot.add_theme_color_override("font_hover_color", Color.WHITE)
 		slot.add_theme_color_override("font_pressed_color", Color.WHITE)
-		# Filled slot style — solid colored panel.
+		# Filled slot style — tinted with the variant's accent color so the
+		# player can tell at a glance which die is in which slot. Darkened so
+		# the white label stays readable on bright accents (gold, glass).
+		var accent: Color = DiceVariants.get_accent(variant_id)
 		var filled := StyleBoxFlat.new()
-		filled.bg_color = Color(0.2, 0.45, 0.7, 0.85)
+		filled.bg_color = accent.darkened(0.45)
 		filled.set_corner_radius_all(8)
 		filled.set_content_margin_all(8)
 		slot.add_theme_stylebox_override("normal", filled)
 		var hover := filled.duplicate()
-		hover.bg_color = Color(0.35, 0.6, 0.85, 0.85)
+		hover.bg_color = accent.darkened(0.3)
 		slot.add_theme_stylebox_override("hover", hover)
 		var pressed := hover.duplicate()
-		pressed.bg_color = Color(0.55, 0.75, 1.0, 0.85)
+		pressed.bg_color = accent.darkened(0.15)
 		slot.add_theme_stylebox_override("pressed", pressed)
 		# Empty slot style — outline only, transparent fill, hidden number.
 		var empty := StyleBoxFlat.new()
@@ -214,8 +251,21 @@ func _build_hud() -> void:
 		slot.add_theme_stylebox_override("disabled", empty)
 		# Hide the disabled state text rather than letting it draw at default alpha.
 		slot.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0))
-		inventory_container.add_child(slot)
+		slot_column.add_child(slot)
 		_inventory_buttons.append(slot)
+
+		# Stat name under the button — the die's mechanical edge, visible
+		# without hovering.
+		var stat_label := Label.new()
+		stat_label.text = DiceStats.get_stat_name(variant_id)
+		stat_label.add_theme_font_size_override("font_size", 12)
+		stat_label.add_theme_color_override("font_color", accent)
+		stat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		# IGNORE so clicks on the label fall through to the button.
+		stat_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_column.add_child(stat_label)
+		_inventory_stat_labels.append(stat_label)
+
 		# button_down fires on press (without waiting for release inside the button),
 		# which is exactly the hook we want for inventory-drag start. The release
 		# is captured globally by die.gd._input on the next mouse-up event.
@@ -300,6 +350,9 @@ func _on_inventory_slot_pressed(slot_index: int) -> void:
 # else with it before handing control to the cursor.
 func _spawn_die_for_inventory(slot_index: int) -> RigidBody3D:
 	var die: RigidBody3D = DIE_SCENE.instantiate()
+	# Set the variant BEFORE the die enters the tree — die._ready() applies
+	# the variant's materials, and _ready() fires during add_child().
+	die.set("variant_id", _variant_id_for_slot(slot_index))
 	add_child(die)
 	# Position the die at its slot's drop point initially; start_inventory_drag
 	# will snap it to the cursor in the same frame.
@@ -350,10 +403,28 @@ func _update_slot_ui(slot_index: int) -> void:
 	var slot := _inventory_buttons[slot_index]
 	if _inventory_available[slot_index]:
 		slot.disabled = false
-		slot.text = str(slot_index + 1)
+		slot.text = _variant_name_for_slot(slot_index)
 	else:
 		slot.disabled = true
 		slot.text = ""
+	# Dim the stat label to match the spent slot, so the strip reads as
+	# "this one is gone" at a glance.
+	if slot_index < _inventory_stat_labels.size():
+		var stat_label := _inventory_stat_labels[slot_index]
+		stat_label.modulate.a = 1.0 if _inventory_available[slot_index] else 0.3
+
+
+# Variant id for an inventory slot. Slots past the end of the configured
+# lineup fall back to "classic" so a short array can never crash the game.
+func _variant_id_for_slot(slot_index: int) -> String:
+	if slot_index < 0 or slot_index >= inventory_variants.size():
+		return "classic"
+	return inventory_variants[slot_index]
+
+
+# Display name for an inventory slot's variant.
+func _variant_name_for_slot(slot_index: int) -> String:
+	return DiceVariants.get_display_name(_variant_id_for_slot(slot_index))
 
 
 # R-key: refill the inventory. Arena dice and score keep going — this is a
@@ -366,17 +437,44 @@ func _respawn_inventory() -> void:
 
 # --- Score / win --------------------------------------------------------------
 
-func _on_die_rolled(value: int) -> void:
-	_total_score += value
-	_last_roll = value
+func _on_die_rolled(score: int, faces: Array[int], notes: Array[String]) -> void:
+	_total_score += score
+	_last_roll = score
 	_total_label.text = "Score: %d" % _total_score
-	_last_label.text = "Last roll: %d" % _last_roll
+	_last_label.text = _format_last_roll(faces, score, notes)
 	play_score_sound()  # one chime per settled die; multiple can overlap
 
 	# Trigger the win fade once, the first time we cross the target.
 	if not _won and _total_score >= TARGET_SCORE:
 		_won = true
 		_show_win_message()
+
+
+# Build the "Last roll" line. Shows the face(s) that landed and what the
+# stat did to them:
+#   "Last roll: 4"                     — plain roll, no stat effect
+#   "Last roll: 6 → 10  [+4 for a 6]"  — a stat changed the value
+#   "Last roll: 6 → 6 → 6 = 18  [...]" — an explosion chain
+func _format_last_roll(faces: Array[int], score: int, notes: Array[String]) -> String:
+	if faces.is_empty():
+		return "Last roll: —"
+	var face_text := ""
+	for i in faces.size():
+		if i > 0:
+			face_text += " → "
+		face_text += str(faces[i])
+
+	var text := ""
+	if faces.size() > 1:
+		text = "Last roll: %s = %d" % [face_text, score]
+	elif score == faces[0]:
+		text = "Last roll: %d" % faces[0]
+	else:
+		text = "Last roll: %s → %d" % [face_text, score]
+
+	if not notes.is_empty():
+		text += "  [%s]" % ", ".join(notes)
+	return text
 
 
 func _show_win_message() -> void:
