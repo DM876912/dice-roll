@@ -45,7 +45,7 @@ const LEVELS := [
 			},
 			{
 				"name": "The Bouncer",
-				"target": 26,
+				"target": 25,
 				"rules": {"retries_delta": -1, "payout_mult": 1.6},
 				"blurb": "One fewer re-throw. Pick your dice carefully.",
 			},
@@ -62,13 +62,13 @@ const LEVELS := [
 			},
 			{
 				"name": "Glass Ceiling",
-				"target": 28,
+				"target": 27,
 				"rules": {"value_cap": 9, "payout_mult": 1.4},
 				"blurb": "No single landing may score above 9.",
 			},
 			{
 				"name": "The House Edge",
-				"target": 23,
+				"target": 21,
 				"rules": {"min_value": 4, "retries_delta": -1, "payout_mult": 1.9},
 				"blurb": "Landings worth less than 4 count for nothing. One fewer re-throw.",
 			},
