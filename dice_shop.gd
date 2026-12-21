@@ -50,6 +50,43 @@ static func copy_cost(variant_id: String, owned_count: int) -> int:
 	return base + int(round(base * COPY_STEP * owned_count))
 
 
+
+## Which dice the shop stocks, by level.
+##
+## The stock changes as the run deepens, so the blind you are about to play
+## decides which of the available dice is worth having — instead of the shop
+## always offering every die and the answer always being the same one.
+##
+## Level 1 sells the cheap, reliable dice. Each level opens up a couple more,
+## and the later levels drop the ones that have stopped earning their price.
+const LEVEL_STOCK := {
+	0: ["bone", "obsidian"],
+	1: ["bone", "obsidian", "marble", "gold"],
+	2: ["obsidian", "marble", "gold", "crimson", "glass"],
+	3: ["marble", "gold", "crimson", "glass", "ember"],
+}
+
+
+## The dice the shop stocks at a given level, in a stable order.
+##
+## A level past the end of the table stocks everything, so a run that has
+## been extended (or a save from a bigger table) still has a shop.
+static func stock_for_level(level_index: int) -> Array[String]:
+	var ids: Array[String] = []
+	if LEVEL_STOCK.has(level_index):
+		for id in LEVEL_STOCK[level_index]:
+			ids.append(str(id))
+	else:
+		for id in BASE_PRICES.keys():
+			ids.append(str(id))
+	ids.sort()
+	return ids
+
+
+## Is this die in the shop's stock at this level?
+static func is_in_stock(variant_id: String, level_index: int) -> bool:
+	return stock_for_level(level_index).has(variant_id)
+
 ## The variant ids the shop offers, in a stable order.
 static func for_sale_ids() -> Array[String]:
 	var ids: Array[String] = []

@@ -5,9 +5,14 @@ extends Node
 ## Registered as an autoload ("RunState") so the main menu, the arena and the
 ## shop all read and write the same state. Saved to user:// so a run survives
 ## closing the game.
+##
+## Progress is a run of LEVELS, each made of three BLINDS (Small, Big, Boss).
+## The blind you're on decides the target, the rules that change what a die
+## is worth, and how much the blind pays. See levels.gd.
 
 const DiceShop = preload("res://dice_shop.gd")
 const DiceStats = preload("res://dice_stats.gd")
+const Levels = preload("res://levels.gd")
 
 ## Where the save file lives. user:// is per-user, per-platform — on Linux
 ## that's ~/.local/share/godot/app_userdata/DiceRoll/. Kept as a var (not a
@@ -16,17 +21,6 @@ var save_path: String = "user://dice_roll_save.json"
 
 ## How many dice you may bring into the arena. Also how many you start with.
 const LOADOUT_SIZE := 6
-
-## Score you need to clear a round. Grows every round, so the shop has to
-## keep pace or you'll stall out.
-const TARGET_BASE := 20
-const TARGET_STEP := 5
-const TARGET_MAX := 45
-
-## Coins for clearing a round: the score itself plus a flat bonus that grows
-## with the round number, so late rounds stay worth playing.
-const ROUND_BONUS_BASE := 20
-const ROUND_BONUS_STEP := 5
 
 ## Coins you start a fresh run with.
 const STARTING_COINS := 0
@@ -38,20 +32,28 @@ const REFINED_HANDS_COST := 180
 ## from the inventory strip. Shared across all six dice — so the player has
 ## to choose WHICH dice deserve a second chance. That choice is the round's
 ## one real decision; everything else is luck.
+##
+## A blind can change this (see levels.gd — "retries_delta"), which is how a
+## blind can punish a loadout that leans on luck.
 const BASE_RETRIES := 3
 
-## Fired whenever coins, the loadout or the round number change, so open
+## Fired whenever coins, the loadout or the progress change, so open
 ## screens can redraw without polling.
 signal changed
 
 var coins: int = STARTING_COINS
-var round_number: int = 1
+## Which level of the run you're on, 0-based.
+var level_index: int = 0
+## Which blind within the level, 0 = Small, 1 = Big, 2 = Boss.
+var blind_index: int = 0
 ## variant_id -> how many of that die you own.
 var owned: Dictionary = {}
 ## The dice you bring into the arena, in slot order.
 var loadout: Array[String] = []
 ## Extra re-throws every die gets to share (0 = off).
 var extra_retries: int = 0
+## True once the last blind of the last level has been cleared.
+var run_complete: bool = false
 
 ## How many landings each die gets: the throw out of the strip, plus one
 ## re-throw of the die once it's sitting in the arena.
@@ -60,8 +62,11 @@ func landings_per_die() -> int:
 
 
 ## How many re-throws the player gets this round, shared across all dice.
+## The blind can take re-throws away — that is one of the ways a blind
+## squeezes a risky loadout.
 func retries_per_round() -> int:
-	return BASE_RETRIES + extra_retries
+	var delta := int(current_blind_rules().get("retries_delta", 0))
+	return maxi(0, BASE_RETRIES + extra_retries + delta)
 
 # --- Last round's result -----------------------------------------------------
 # The arena writes these when the round ends; the shop reads them back to
@@ -72,6 +77,8 @@ var last_round_score: int = 0
 var last_round_target: int = 0
 var last_round_cleared: bool = false
 var last_round_payout: int = 0
+var last_blind_name: String = ""
+var last_level_name: String = ""
 
 
 func _ready() -> void:
@@ -83,8 +90,10 @@ func _ready() -> void:
 
 func _start_new_game(save: bool = true) -> void:
 	coins = STARTING_COINS
-	round_number = 1
+	level_index = 0
+	blind_index = 0
 	extra_retries = 0
+	run_complete = false
 	owned = {"classic": LOADOUT_SIZE}
 	loadout = []
 	for i in LOADOUT_SIZE:
@@ -100,30 +109,83 @@ func reset_progress() -> void:
 	_start_new_game(true)
 
 
-# --- Round / target ----------------------------------------------------------
+# --- Levels and blinds -------------------------------------------------------
 
-## Score needed to clear the given round. Caps out at TARGET_MAX so late
-## rounds stay clearable with a good loadout instead of demanding the
-## impossible.
-func target_for_round(r: int) -> int:
-	return mini(TARGET_BASE + TARGET_STEP * (r - 1), TARGET_MAX)
+## The blind you're on, as a dictionary.
+func current_blind() -> Dictionary:
+	return Levels.get_blind(level_index, blind_index)
 
 
-## Score needed to clear the round you're on right now.
+## The rules that change what a die is worth this round.
+func current_blind_rules() -> Dictionary:
+	return Levels.get_rules(level_index, blind_index)
+
+
+## The name of the level you're on.
+func current_level_name() -> String:
+	return Levels.level_name(level_index)
+
+
+## The name of the blind you're on.
+func current_blind_name() -> String:
+	var blind := current_blind()
+	if blind.is_empty():
+		return "—"
+	return str(blind.get("name", "—"))
+
+
+## One line describing what the blind does to your score.
+func current_blind_summary() -> String:
+	return Levels.rules_summary(level_index, blind_index)
+
+
+## Score needed to clear the blind you're on.
 func current_target() -> int:
-	return target_for_round(round_number)
+	var blind := current_blind()
+	if blind.is_empty():
+		return 0
+	return int(blind.get("target", 0))
 
 
-## Move on to the next round. Called when a round is cleared.
-func advance_round() -> void:
-	round_number += 1
+## Which blind of the run this is, counting from 1 — for the "Blind 3 / 12"
+## progress line.
+func blind_number() -> int:
+	var n := 0
+	for level in range(level_index):
+		n += Levels.blind_count(level)
+	return n + blind_index + 1
+
+
+## How many blinds there are in the whole run.
+func total_blinds() -> int:
+	var n := 0
+	for level in range(Levels.level_count()):
+		n += Levels.blind_count(level)
+	return n
+
+
+## Move on to the next blind. Called when a blind is cleared. Clearing the
+## last blind of a level moves you to the next level; clearing the last blind
+## of the last level finishes the run.
+func advance_blind() -> void:
+	if blind_index + 1 < Levels.blind_count(level_index):
+		blind_index += 1
+	else:
+		if level_index + 1 < Levels.level_count():
+			level_index += 1
+			blind_index = 0
+		else:
+			# Last blind of the last level — the run is done. Stay where we
+			# are so the shop can say which blind you finished on.
+			run_complete = true
 	changed.emit()
 
 
-## Coins awarded for clearing a round: the score itself plus a flat bonus
-## that grows with the round number.
-func round_payout(score: int, round: int) -> int:
-	return score + ROUND_BONUS_BASE + ROUND_BONUS_STEP * maxi(0, round - 1)
+## Coins awarded for clearing the blind you just cleared: the score itself
+## plus a flat bonus that grows the deeper you are, multiplied by the
+## blind's own payout multiplier.
+func blind_payout(score: int) -> int:
+	return Levels.blind_payout(score, level_index, blind_index)
 
 
 # --- Money -------------------------------------------------------------------
@@ -140,7 +202,9 @@ func can_afford(variant_id: String) -> bool:
 ## Buy another copy of a die. Returns false if it's not for sale or you
 ## can't afford it — never silently charges the wrong amount.
 func buy_die(variant_id: String) -> bool:
-	if not DiceShop.is_for_sale(variant_id):
+	# A die has to be in this level's stock. The shop's stock changes
+	# as the run deepens, so what you can buy is part of the decision.
+	if not DiceShop.is_in_stock(variant_id, level_index):
 		return false
 	var cost := next_cost(variant_id)
 	if coins < cost:
@@ -218,10 +282,12 @@ func save_game() -> void:
 		return
 	file.store_string(JSON.stringify({
 		"coins": coins,
-		"round_number": round_number,
+		"level_index": level_index,
+		"blind_index": blind_index,
 		"owned": owned,
 		"loadout": loadout,
 		"extra_retries": extra_retries,
+		"run_complete": run_complete,
 	}))
 	file.close()
 
@@ -241,8 +307,8 @@ func _load_from_disk() -> bool:
 	var data: Dictionary = parsed
 
 	coins = int(data.get("coins", STARTING_COINS))
-	round_number = maxi(1, int(data.get("round_number", 1)))
 	extra_retries = int(data.get("extra_retries", 0))
+	run_complete = bool(data.get("run_complete", false))
 
 	owned = {}
 	var raw_owned: Dictionary = data.get("owned", {})
@@ -255,6 +321,17 @@ func _load_from_disk() -> bool:
 	var raw_loadout: Array = data.get("loadout", [])
 	for entry in raw_loadout:
 		loadout.append(str(entry))
+
+	# Old saves (before levels) stored a round number. Map it onto the blind
+	# grid so a run in progress survives the upgrade: three blinds per level.
+	if data.has("level_index"):
+		level_index = clampi(int(data.get("level_index", 0)), 0, maxi(0, Levels.level_count() - 1))
+		blind_index = int(data.get("blind_index", 0))
+	else:
+		var old_round := maxi(1, int(data.get("round_number", 1)))
+		level_index = clampi((old_round - 1) / 3, 0, maxi(0, Levels.level_count() - 1))
+		blind_index = (old_round - 1) % 3
+	blind_index = clampi(blind_index, 0, maxi(0, Levels.blind_count(level_index) - 1))
 
 	_repair_loadout()
 	return true

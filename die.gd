@@ -255,9 +255,12 @@ func _resolve_settle() -> void:
 	# Chain complete — report it as a single roll.
 	if _chain_faces.size() > 1:
 		_chain_notes.append("%d-roll chain" % _chain_faces.size())
-	_record_landing(_chain_score, _debug_roll)
-	roll_finished.emit(_chain_score, _chain_faces.duplicate(), _chain_notes)
-	print("[die] rolled ", _chain_faces, " -> ", _chain_score, " ", _chain_notes)
+	var blind_score := DiceStats.apply_blind(_chain_score, RunState.current_blind_rules())
+	if blind_score != _chain_score:
+		_chain_notes.append("blind %d → %d" % [_chain_score, blind_score])
+	_record_landing(blind_score, _debug_roll)
+	roll_finished.emit(blind_score, _chain_faces.duplicate(), _chain_notes)
+	print("[die] rolled ", _chain_faces, " -> ", blind_score, " ", _chain_notes)
 	_reset_chain()
 
 
@@ -319,8 +322,11 @@ var _holding_retry: bool = false
 func _finalize_pending_chain() -> void:
 	if _chain_faces.is_empty():
 		return
-	_record_landing(_chain_score)
-	roll_finished.emit(_chain_score, _chain_faces.duplicate(), _chain_notes)
+	var blind_score := DiceStats.apply_blind(_chain_score, RunState.current_blind_rules())
+	if blind_score != _chain_score:
+		_chain_notes.append("blind %d → %d" % [_chain_score, blind_score])
+	_record_landing(blind_score)
+	roll_finished.emit(blind_score, _chain_faces.duplicate(), _chain_notes)
 	_reset_chain()
 
 

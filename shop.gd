@@ -28,11 +28,13 @@ const DIM := Color(1, 1, 1, 0.55)
 
 var _coins_label: Label
 var _round_label: Label
+var _blind_label: Label
 var _result_label: Label
 var _catalog_box: VBoxContainer
 var _collection_box: VBoxContainer
 var _loadout_box: VBoxContainer
 var _loadout_summary: Label
+var _start_btn: Button
 
 
 func _ready() -> void:
@@ -88,6 +90,16 @@ func _build_shop() -> void:
 	_round_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_round_label)
 
+	# The blind you are about to play, and what its rule does to a
+	# landing. This is the most important line in the shop: the rule is
+	# what decides which dice are worth buying, so the player has to know
+	# what is coming before they spend.
+	_blind_label = Label.new()
+	_blind_label.add_theme_font_size_override("font_size", 18)
+	_blind_label.add_theme_color_override("font_color", Color(1, 0.72, 0.35))
+	_blind_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(_blind_label)
+
 	_result_label = Label.new()
 	_result_label.add_theme_font_size_override("font_size", 20)
 	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -139,7 +151,8 @@ func _build_shop() -> void:
 	vbox.add_child(start_row)
 
 	var start_btn := Button.new()
-	start_btn.text = "START ROUND %d" % RunState.round_number
+	_start_btn = start_btn
+	start_btn.text = "START BLIND %d / %d" % [RunState.blind_number(), RunState.total_blinds()]
 	start_btn.custom_minimum_size = Vector2(320, 56)
 	start_btn.add_theme_font_size_override("font_size", 26)
 	start_btn.add_theme_color_override("font_color", Color.WHITE)
@@ -194,27 +207,50 @@ func _make_section_panel(title_text: String) -> PanelContainer:
 
 func _refresh() -> void:
 	_coins_label.text = "Coins: %d" % RunState.coins
-	_round_label.text = "Round %d  ·  target %d  ·  %d re-throws per round" % [
-		RunState.round_number,
+	_round_label.text = "%s  ·  Blind %d / %d  ·  target %d  ·  %d re-throws" % [
+		RunState.current_level_name(),
+		RunState.blind_number(),
+		RunState.total_blinds(),
 		RunState.current_target(),
 		RunState.retries_per_round(),
 	]
+	_refresh_blind()
 	_refresh_result()
 	_refresh_catalog()
 	_refresh_collection()
 	_refresh_loadout()
 
 
+## The "what's next" line. Without the blind's rule in front of the player,
+## buying a die is a coin-flip rather than a decision.
+func _refresh_blind() -> void:
+	if RunState.run_complete:
+		_blind_label.text = "TABLE CLEARED — every blind beaten. Start a new run below."
+		_blind_label.add_theme_color_override("font_color", GOLD)
+		if _start_btn:
+			_start_btn.text = "START A NEW RUN"
+		return
+	if _start_btn:
+		_start_btn.text = "START BLIND %d / %d" % [RunState.blind_number(), RunState.total_blinds()]
+	_blind_label.text = "NEXT: %s — %s\n%s" % [
+		RunState.current_level_name(),
+		RunState.current_blind_name(),
+		RunState.current_blind_summary(),
+	]
+	_blind_label.add_theme_color_override("font_color", Color(1, 0.72, 0.35))
+
+
 func _refresh_result() -> void:
 	# The arena writes the last round's outcome onto RunState when the
 	# round ends. A brand-new run has nothing to report.
 	if RunState.last_round_target <= 0:
-		_result_label.text = "Your first round. Good luck."
+		_result_label.text = "Your first blind. Good luck."
 		_result_label.add_theme_color_override("font_color", DIM)
 		return
 	var cleared := RunState.last_round_cleared
 	var verdict := "cleared!" if cleared else "missed the target"
-	_result_label.text = "Last round: %d / %d — %s   (+%d coins)" % [
+	_result_label.text = "Last blind (%s): %d / %d — %s   (+%d coins)" % [
+		RunState.last_blind_name,
 		RunState.last_round_score,
 		RunState.last_round_target,
 		verdict,
@@ -229,7 +265,7 @@ func _refresh_catalog() -> void:
 	for child in _catalog_box.get_children():
 		child.queue_free()
 
-	for variant_id in DiceShop.for_sale_ids():
+	for variant_id in DiceShop.stock_for_level(RunState.level_index):
 		_catalog_box.add_child(_make_catalog_row(variant_id))
 
 
@@ -425,7 +461,11 @@ func _on_remove_from_loadout(index: int) -> void:
 
 
 func _on_start_round() -> void:
-	RunState.save_game()
+	# A finished run starts over rather than replaying the last blind.
+	if RunState.run_complete:
+		RunState.reset_progress()
+	else:
+		RunState.save_game()
 	get_tree().change_scene_to_file(GAME_SCENE)
 
 

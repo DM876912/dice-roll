@@ -97,6 +97,7 @@ var _total_label: Label
 var _last_label: Label
 var _breakdown_label: Label
 var _target_label: Label
+var _blind_label: Label
 var _coins_label: Label
 var _retries_label: Label
 var _win_label: Label
@@ -211,6 +212,18 @@ func _build_hud() -> void:
 	_target_label.add_theme_font_size_override("font_size", 28)
 	_target_label.add_theme_color_override("font_color", Color.WHITE)
 	target_vbox.add_child(_target_label)
+
+	# Which blind you are on, and what it does to your dice. Without this
+	# line the player is aiming at a number with no idea why their dice are
+	# scoring strangely — and the blind's rule is the whole reason the
+	# shop and the loadout matter.
+	_blind_label = Label.new()
+	_blind_label.text = ""
+	_blind_label.add_theme_font_size_override("font_size", 16)
+	_blind_label.add_theme_color_override("font_color", Color(1, 0.72, 0.35))
+	_blind_label.custom_minimum_size = Vector2(300, 0)
+	_blind_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	target_vbox.add_child(_blind_label)
 
 	_coins_label = Label.new()
 	_coins_label.text = "Coins: 0"
@@ -610,8 +623,19 @@ func _update_hud() -> void:
 	_total_label.text = "Score: %d / %d" % [_total_score, _target]
 	_last_label.text = _format_last_roll(_last_faces, _last_roll, _last_notes)
 	_breakdown_label.text = _format_breakdown()
+	_blind_label.text = _format_blind()
 	_coins_label.text = "Coins: %d" % RunState.coins
 	_retries_label.text = "Re-throws left: %d" % _retries_left
+
+
+## The blind line: the level and blind you're on, and what the blind does
+## to a landing. Kept to two lines so the panel doesn't grow.
+func _format_blind() -> String:
+	var text := "%s — %s" % [RunState.current_level_name(), RunState.current_blind_name()]
+	var summary := RunState.current_blind_summary()
+	if summary != "":
+		text += "\n%s" % summary
+	return text
 
 
 # The per-slot breakdown line: each slot's best landing, in slot order.
@@ -679,20 +703,31 @@ func _on_end_round_pressed() -> void:
 
 	var payout := _total_score
 	var cleared := _total_score >= _target
+
+	# Capture the blind's identity BEFORE advancing, so the shop's report
+	# names the blind that was actually played.
+	RunState.last_round_score = _total_score
+	RunState.last_round_target = _target
+	RunState.last_round_cleared = cleared
+	RunState.last_blind_name = RunState.current_blind_name()
+	RunState.last_level_name = RunState.current_level_name()
+
 	if cleared:
-		payout = RunState.round_payout(_total_score, RunState.round_number)
-		RunState.advance_round()
+		# The blind pays the score plus a bonus that grows the deeper you
+		# are, times the blind's own payout multiplier.
+		payout = RunState.blind_payout(_total_score)
+		RunState.advance_blind()
 	else:
+		# Missed the blind, so you stay on it — but the coins you scored are
+		# still yours, so a bad round still moves you forward in the shop.
 		payout = _total_score
+
+	RunState.last_round_payout = payout
 	RunState.add_coins(payout)
 	RunState.save_game()
 
 	# Hand off to the shop. The shop reads the score/result back off
 	# RunState for its "round complete" banner.
-	RunState.last_round_score = _total_score
-	RunState.last_round_target = _target
-	RunState.last_round_cleared = cleared
-	RunState.last_round_payout = payout
 	get_tree().change_scene_to_file(SHOP_SCENE)
 
 

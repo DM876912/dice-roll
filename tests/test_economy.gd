@@ -6,10 +6,11 @@ extends Node
 ##
 ## (or `godot --headless tests/test_economy.tscn` from the project root)
 ##
-## It covers three layers:
+## It covers four layers:
 ##   1. The stat layer — expected values, distributions, best-of-N.
 ##   2. The run state — buying, loadouts, targets, save/load.
-##   3. The real scenes — the arena's scoring and the shop's buying.
+##   3. The levels and blinds — rules, progression, payouts.
+##   4. The real scenes — the arena's scoring and the shop's buying.
 ##
 ## Unlike the ad-hoc scripts used before, this lives in the repo so the
 ## numbers can be re-verified after any balance change.
@@ -17,6 +18,7 @@ extends Node
 const DiceStats = preload("res://dice_stats.gd")
 const DiceShop = preload("res://dice_shop.gd")
 const DiceVariants = preload("res://dice_variants.gd")
+const Levels = preload("res://levels.gd")
 
 var _passed: int = 0
 var _failed: int = 0
@@ -31,6 +33,7 @@ func _ready() -> void:
 	print("=== Dice Roll — test suite ===")
 	_test_stats()
 	_test_run_state()
+	_test_blinds()
 	# These two are coroutines (they await a frame to let the scene settle),
 	# so they MUST be awaited — otherwise they run on AFTER the summary
 	# prints and their assertions never make it into the totals.
@@ -85,6 +88,19 @@ func _check_close(label: String, actual: float, expected: float, epsilon: float 
 		print("  FAIL %s  — expected %.4f, got %.4f  [%s]" % [
 			label, expected, actual, _section
 		])
+
+
+## Report a landing to the arena.
+##
+## The arena's handler takes Array[int] and Array[String]. Passing a plain
+## Array literal fails the type check at runtime in Godot 4, and that
+## failure ABORTS the whole test function — so every assertion after the
+## call silently never runs, and the suite still prints "0 failed". This
+## helper exists so that trap cannot be walked into again.
+func _land(world, die, score: int, face: int) -> void:
+	var faces: Array[int] = [face]
+	var notes: Array[String] = []
+	world._on_die_rolled(score, faces, notes, die)
 
 
 # --- 1. Stat layer ------------------------------------------------------------
@@ -165,15 +181,15 @@ func _test_run_state() -> void:
 	_section_header("Run state")
 
 	RunState.reset_progress()
-	_check_eq("a new run starts on round 1", RunState.round_number, 1)
+	_check_eq("a new run starts at level 1", RunState.level_index, 0)
+	_check_eq("a new run starts on the first blind", RunState.blind_index, 0)
 	_check_eq("a new run starts with 0 coins", RunState.coins, 0)
 	_check_eq("a new run owns 6 classic dice", int(RunState.owned.get("classic", 0)), 6)
 	_check_eq("a new run brings 6 dice", RunState.loadout.size(), 6)
-	_check_eq("round 1 targets 20", RunState.current_target(), 20)
-	_check_eq("round 2 targets 25", RunState.target_for_round(2), 25)
-
-	# The target climbs but is capped, so late rounds stay clearable.
-	_check_eq("the target is capped", RunState.target_for_round(99), RunState.TARGET_MAX)
+	_check_eq("the first blind targets 24", RunState.current_target(), 24)
+	_check_eq("the first blind is called First Drink", RunState.current_blind_name(), "First Drink")
+	_check_eq("a full run has 12 blinds", RunState.total_blinds(), 12)
+	_check_eq("the run has 4 levels", Levels.level_count(), 4)
 
 	# Buying.
 	var cost: int = RunState.next_cost("bone")
@@ -210,12 +226,20 @@ func _test_run_state() -> void:
 		RunState.add_to_loadout("bone")
 	_check("the loadout stays capped at 6", RunState.loadout.size() <= RunState.LOADOUT_SIZE)
 
-	# Payout grows with the round number.
-	_check_eq("round 1 pays score + 20", RunState.round_payout(20, 1), 40)
-	_check_eq("round 3 pays score + 30", RunState.round_payout(20, 3), 50)
+	# Payout grows with the level, and each blind multiplies it.
+	_check_eq("the first blind pays score + 20", RunState.blind_payout(20), 40)
+	RunState.level_index = 1
+	_check_eq("a deeper blind pays score + 25, times its multiplier", RunState.blind_payout(20), 54)
+	RunState.level_index = 0
+	RunState.blind_index = 0
 
 	# Retries.
 	_check_eq("a round starts with 3 re-throws", RunState.retries_per_round(), 3)
+	# A blind can take re-throws away — that is how a blind punishes a
+	# loadout that leans on luck.
+	RunState.blind_index = 2
+	_check_eq("a blind can cut the re-throw budget", RunState.retries_per_round(), 2)
+	RunState.blind_index = 0
 	_check("refined hands needs coins", not RunState.buy_refined_hands())
 	RunState.add_coins(RunState.REFINED_HANDS_COST)
 	_check("refined hands can be bought", RunState.buy_refined_hands())
@@ -226,15 +250,18 @@ func _test_run_state() -> void:
 	RunState.add_coins(123)
 	RunState.save_game()
 	var coins_before: int = RunState.coins
-	var round_before: int = RunState.round_number
+	var level_before: int = RunState.level_index
+	var blind_before: int = RunState.blind_index
 	var owned_before: Dictionary = RunState.owned.duplicate()
 	RunState.coins = 0
-	RunState.round_number = 9
+	RunState.level_index = 3
+	RunState.blind_index = 2
 	RunState.owned = {}
 	_check("the save file was written", FileAccess.file_exists(RunState.save_path))
 	RunState._load_from_disk()
 	_check_eq("coins survive a save/load", RunState.coins, coins_before)
-	_check_eq("the round number survives", RunState.round_number, round_before)
+	_check_eq("the level survives", RunState.level_index, level_before)
+	_check_eq("the blind survives", RunState.blind_index, blind_before)
 	_check_eq("ownership survives", int(RunState.owned.get("bone", 0)), int(owned_before.get("bone", 0)))
 
 	# A corrupt save must not brick the game.
@@ -248,7 +275,65 @@ func _test_run_state() -> void:
 	RunState.reset_progress()
 
 
-# --- 3. The arena -------------------------------------------------------------
+# --- 3. Levels and blinds -----------------------------------------------------
+
+func _test_blinds() -> void:
+	_section_header("Levels and blinds")
+
+	# The blind rules change what a landing is worth. These are the rules
+	# the whole shop/loadout decision hangs on, so they get tested directly.
+	_check_eq("no rules means no change", DiceStats.apply_blind(5, {}), 5)
+	_check_eq("min_value zeroes a weak landing", DiceStats.apply_blind(2, {"min_value": 3}), 0)
+	_check_eq("min_value leaves a strong landing", DiceStats.apply_blind(4, {"min_value": 3}), 4)
+	_check_eq("value_flat adds", DiceStats.apply_blind(4, {"value_flat": 2}), 6)
+	_check_eq("value_flat can subtract", DiceStats.apply_blind(4, {"value_flat": -1}), 3)
+	_check_eq("value_mult multiplies", DiceStats.apply_blind(4, {"value_mult": 2.0}), 8)
+	_check_eq("value_cap caps", DiceStats.apply_blind(14, {"value_cap": 9}), 9)
+	_check_eq("a landing never scores negative", DiceStats.apply_blind(1, {"value_flat": -5}), 0)
+	_check_eq("high_mult leaves a low landing alone", DiceStats.apply_blind(4, {"high_threshold": 5, "high_mult": 2.0}), 4)
+	_check_eq("high_mult doubles a high landing", DiceStats.apply_blind(5, {"high_threshold": 5, "high_mult": 2.0}), 10)
+	# The floor is applied before the multiplier, so a weak landing stays at
+	# zero rather than being doubled into something.
+	_check_eq("the floor applies before the multiplier", DiceStats.apply_blind(2, {"min_value": 3, "value_mult": 2.0}), 0)
+
+	# Every blind in the game needs a target, a name and a blurb, or the
+	# shop cannot tell the player what they are buying into.
+	for level in range(Levels.level_count()):
+		for blind in range(Levels.blind_count(level)):
+			var where := "blind %d/%d" % [level + 1, blind + 1]
+			var b := Levels.get_blind(level, blind)
+			_check("%s has a target" % where, int(b.get("target", 0)) > 0)
+			_check("%s has a name" % where, str(b.get("name", "")) != "")
+			_check("%s has a blurb" % where, Levels.rules_summary(level, blind) != "")
+
+	# Progress walks the blinds, then the levels, then ends the run.
+	RunState.reset_progress()
+	var total := RunState.total_blinds()
+	_check_eq("the run has 12 blinds", total, 12)
+	for i in total:
+		RunState.advance_blind()
+	_check("the run ends after the last blind", RunState.run_complete)
+	_check_eq("a finished run stays on the last blind", RunState.blind_number(), total)
+
+	# Clearing a boss blind moves you up a level, onto its small blind.
+	RunState.reset_progress()
+	RunState.blind_index = 2
+	RunState.advance_blind()
+	_check_eq("clearing the boss blind moves to the next level", RunState.level_index, 1)
+	_check_eq("the next level starts on its small blind", RunState.blind_index, 0)
+	_check_eq("the next level has its own target", RunState.current_target(), 18)
+
+	# A blind's payout multiplier is what makes a hard blind worth the
+	# risk, so it has to be doing something.
+	RunState.reset_progress()
+	var first_payout := RunState.blind_payout(20)
+	RunState.blind_index = 1
+	_check("a later blind pays more for the same score", RunState.blind_payout(20) > first_payout)
+
+	RunState.reset_progress()
+
+
+# --- 4. The arena -------------------------------------------------------------
 
 func _test_arena() -> void:
 	_section_header("Arena")
@@ -269,24 +354,37 @@ func _test_arena() -> void:
 	await get_tree().process_frame
 
 	die._record_landing(5)
-	world._on_die_rolled(5, [5], [], die)
+	_land(world, die, 5, 5)
 	_check_eq("a landing scores", world._total_score, 5)
 	_check_eq("the breakdown shows the slot", world._slot_best[0], 5)
 
 	# A WORSE second landing must not reduce the score — a die keeps its best.
 	die._record_landing(2)
-	world._on_die_rolled(2, [2], [], die)
+	_land(world, die, 2, 2)
 	_check_eq("a worse re-throw doesn't lower the score", world._total_score, 5)
 	_check_eq("the die keeps its best landing", die.best_score, 5)
 
-	# A BETTER second landing replaces it.
-	die._record_landing(9)
-	world._on_die_rolled(9, [9], [], die)
-	_check_eq("a better re-throw raises the score", world._total_score, 9)
+	# A BETTER second landing replaces it. This one is on a second die,
+	# because the first has spent both of its landings — which is exactly
+	# what the assertions after it check.
+	var die2 = load("res://die.tscn").instantiate()
+	die2.set("variant_id", "classic")
+	die2.set("slot_index", 1)
+	world.add_child(die2)
+	await get_tree().process_frame
+	die2._record_landing(3)
+	_land(world, die2, 3, 3)
+	die2._record_landing(9)
+	_land(world, die2, 9, 9)
+	_check_eq("a better re-throw raises the score", world._total_score, 14)
+	_check_eq("the second slot counts separately", world._slot_best[1], 9)
 
 	# A third landing is refused — the die is locked, so points can't be
 	# farmed by throwing the same die forever. Only two landings ever count.
-	_check_eq("the die counted 2 of its 3 landings", die.landing_count(), 2)
+	die._record_landing(9)
+	_land(world, die, 9, 9)
+	_check_eq("a third landing doesn't score", world._total_score, 14)
+	_check_eq("the die counted only its 2 landings", die.landing_count(), 2)
 	_check("a locked die can't land again", not die.can_land())
 	_check("a refused landing doesn't count", not die.last_landing_counted)
 
@@ -314,7 +412,7 @@ func _test_arena() -> void:
 	await get_tree().process_frame
 
 
-# --- 4. The shop --------------------------------------------------------------
+# --- 5. The shop --------------------------------------------------------------
 
 func _test_shop() -> void:
 	_section_header("Shop")
@@ -327,15 +425,23 @@ func _test_shop() -> void:
 	await get_tree().process_frame
 
 	_check("the shop builds its UI", shop._catalog_box.get_child_count() > 0)
-	_check_eq("the shop shows every die for sale",
-		shop._catalog_box.get_child_count(), DiceShop.for_sale_ids().size())
+	_check_eq("the shop shows this level's stock",
+		shop._catalog_box.get_child_count(), DiceShop.stock_for_level(RunState.level_index).size())
+
+	# The stock is a real constraint: a die that isn't stocked cannot be
+	# bought, however many coins you are sitting on. This is what makes the
+	# blind ahead a decision — the shop's stock and the blind's rule have
+	# to be read together.
+	_check("a die that isn't stocked can't be bought", not RunState.buy_die("ember"))
+	_check_eq("the refused buy left the coins alone", RunState.coins, 500)
 
 	# Buying through the shop's own handler.
-	var cost: int = RunState.next_cost("glass")
+	var stocked: String = DiceShop.stock_for_level(RunState.level_index)[0]
+	var cost: int = RunState.next_cost(stocked)
 	var coins_before: int = RunState.coins
-	shop._on_buy("glass")
+	shop._on_buy(stocked)
 	_check_eq("buying spends coins", RunState.coins, coins_before - cost)
-	_check_eq("buying adds the die", int(RunState.owned.get("glass", 0)), 1)
+	_check_eq("buying adds the die", int(RunState.owned.get(stocked, 0)), 1)
 
 	# Loadout editing through the shop. The loadout starts FULL (a new run
 	# owns exactly 6 dice and brings all 6), so a slot has to be freed
@@ -343,13 +449,13 @@ func _test_shop() -> void:
 	_check_eq("the loadout starts full", RunState.loadout.size(), RunState.LOADOUT_SIZE)
 	shop._on_remove_from_loadout(0)
 	_check_eq("removing frees a slot", RunState.loadout.size(), RunState.LOADOUT_SIZE - 1)
-	shop._on_add_to_loadout("glass")
-	_check("the glass die is now in the loadout", RunState.loadout.has("glass"))
+	shop._on_add_to_loadout(stocked)
+	_check("the bought die is now in the loadout", RunState.loadout.has(stocked))
 	_check_eq("the loadout is full again", RunState.loadout.size(), RunState.LOADOUT_SIZE)
 
-	var glass_index: int = RunState.loadout.find("glass")
-	shop._on_remove_from_loadout(glass_index)
-	_check("removing takes it back out", not RunState.loadout.has("glass"))
+	var stocked_index: int = RunState.loadout.find(stocked)
+	shop._on_remove_from_loadout(stocked_index)
+	_check("removing takes it back out", not RunState.loadout.has(stocked))
 
 	# The expected-score summary reflects the loadout.
 	_check("the loadout summary has a number", shop._loadout_summary.text.contains("Expected round score"))

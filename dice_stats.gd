@@ -148,6 +148,53 @@ static func evaluate(variant_id: String, face_value: int) -> Dictionary:
 	return {"score": score, "notes": notes}
 
 
+## Apply a blind's rules to one landing's score.
+##
+## A landing is a die coming to rest — including the whole total of an
+## explosion chain, which the game reports as a single landing. The blind's
+## rules change what that landing is worth, and that is the whole point of a
+## blind: the dice you want at one blind are not the dice you want at the
+## next, so buying is a bet on what is coming.
+##
+## Order matters and is fixed, so the player can learn it:
+##   1. min_value  — a landing below the floor counts for nothing
+##   2. value_flat — a flat adjustment (may be negative)
+##   3. value_mult — a multiplier
+##   4. high_mult  — a different multiplier for high landings
+##   5. value_cap  — a ceiling on a single landing
+##
+## A landing never scores negative.
+static func apply_blind(score: int, rules: Dictionary) -> int:
+	if rules.is_empty():
+		return maxi(score, 0)
+
+	var value := score
+
+	var min_value := int(rules.get("min_value", 0))
+	if min_value > 0 and value < min_value:
+		return 0
+
+	var flat := int(rules.get("value_flat", 0))
+	if flat != 0:
+		value += flat
+
+	var mult := float(rules.get("value_mult", 1.0))
+	if mult != 1.0:
+		value = int(round(float(value) * mult))
+
+	var threshold := int(rules.get("high_threshold", 0))
+	if threshold > 0 and value >= threshold:
+		var high_mult := float(rules.get("high_mult", 1.0))
+		if high_mult != 1.0:
+			value = int(round(float(value) * high_mult))
+
+	var cap := int(rules.get("value_cap", 0))
+	if cap > 0 and value > cap:
+		value = cap
+
+	return maxi(value, 0)
+
+
 ## Average score of one landing of this variant's die, including explosion
 ## chains. For a plain die it's the mean of the six face scores. For an
 ## exploding die, every exploding roll adds another throw's worth of

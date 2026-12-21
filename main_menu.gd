@@ -102,7 +102,12 @@ func _build_menu() -> void:
 	# Coins and round number, so the menu shows how far the run has got.
 	# The shop is where you spend them.
 	var progress := Label.new()
-	progress.text = "Round %d  ·  %d coins" % [RunState.round_number, RunState.coins]
+	progress.text = "%s  ·  Blind %d / %d  ·  %d coins" % [
+		RunState.current_level_name(),
+		RunState.blind_number(),
+		RunState.total_blinds(),
+		RunState.coins,
+	]
 	progress.add_theme_font_size_override("font_size", 15)
 	progress.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
 	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
