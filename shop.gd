@@ -262,17 +262,20 @@ func _refresh_result() -> void:
 		_result_label.add_theme_color_override("font_color", DIM)
 		return
 	var cleared := RunState.last_round_cleared
-	var verdict := "cleared!" if cleared else "missed the target"
-	_result_label.text = "Last blind (%s): %d / %d — %s   (+%d coins)" % [
-		RunState.last_blind_name,
-		RunState.last_round_score,
-		RunState.last_round_target,
-		verdict,
-		RunState.last_round_payout,
-	]
-	_result_label.add_theme_color_override(
-		"font_color", GOLD if cleared else Color(1, 0.6, 0.3)
-	)
+	if cleared:
+		_result_label.text = "Cleared %s: %d / %d   (+%d coins)" % [
+			RunState.last_blind_name,
+			RunState.last_round_score,
+			RunState.last_round_target,
+			RunState.last_round_payout,
+		]
+		_result_label.add_theme_color_override("font_color", GOLD)
+	else:
+		_result_label.text = (
+			"Short by %d on %s — no payout. Same blind: spend what you have and try again."
+			% [RunState.last_round_target - RunState.last_round_score, RunState.last_blind_name]
+		)
+		_result_label.add_theme_color_override("font_color", Color(1, 0.6, 0.3))
 
 
 func _refresh_catalog() -> void:

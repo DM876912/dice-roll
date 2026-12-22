@@ -93,7 +93,6 @@ var _last_notes: Array[String] = []
 # budget means the player has to pick which dice deserve a second chance.
 var _retries_left: int = 0
 
-var _won: bool = false
 var _target: int = 20
 var _round_over: bool = false
 var _total_label: Label
@@ -104,7 +103,9 @@ var _blind_label: Label
 var _coins_label: Label
 var _retries_label: Label
 var _win_label: Label
-var _end_button: Button
+## True while the player is dragging a die out of the strip. The round must
+## not resolve mid-drag.
+var _drag_in_progress: bool = false
 
 # --- Audio --------------------------------------------------------------------
 # Three SFX triggers, each with its own AudioStreamPlayer (so e.g. an impact
@@ -245,6 +246,13 @@ func _build_hud() -> void:
 	_retries_label.text = "Re-throws left: 0"
 	_retries_label.add_theme_font_size_override("font_size", 16)
 	_retries_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+	_retries_label.tooltip_text = (
+		"Re-throws are SHARED across all six dice — three for the whole "
+		+ "round, not three each. Every re-throw gives one die a second "
+		+ "landing, and a die keeps its BEST landing, so a re-throw can "
+		+ "never cost you points. Spend them on the dice that came up "
+		+ "low; a die showing a 6 needs none."
+	)
 	target_vbox.add_child(_retries_label)
 
 	# --- Controls panel (top-center, just above inventory) ------------------
@@ -259,10 +267,10 @@ func _build_hud() -> void:
 	controls_vbox.add_theme_constant_override("separation", 2)
 	controls_panel.add_child(controls_vbox)
 	for line in [
-		"Click + drag an inventory slot to throw",
-		"Left click pick up a die in the arena to re-throw",
-		"Right click cancel throw (refunds slot)",
-		"R to end the round and go to the shop",
+		"Click + drag an inventory slot to throw it",
+		"Left click a die in the arena to re-throw it",
+		"Right click cancel a throw (refunds the slot)",
+		"Re-throws are shared: 3 for the whole round",
 	]:
 		var lbl := Label.new()
 		lbl.text = line
@@ -280,7 +288,7 @@ func _build_hud() -> void:
 	end_panel.anchor_right = 1.0
 	end_panel.offset_left = -260.0
 	end_panel.offset_right = -16.0
-	end_panel.offset_top = -76.0
+	end_panel.offset_top = -128.0
 	end_panel.offset_bottom = -16.0
 	var end_style := StyleBoxFlat.new()
 	end_style.bg_color = Color(0, 0, 0, 0.55)
@@ -293,12 +301,17 @@ func _build_hud() -> void:
 	end_vbox.add_theme_constant_override("separation", 6)
 	end_panel.add_child(end_vbox)
 
-	_end_button = Button.new()
-	_end_button.text = "END ROUND"
-	_end_button.custom_minimum_size = Vector2(220, 48)
-	_end_button.add_theme_font_size_override("font_size", 20)
-	_end_button.pressed.connect(_on_end_round_pressed)
-	end_vbox.add_child(_end_button)
+	# There is no button here any more. The round ends the moment the target
+	# is reached, or the moment there is nothing left that could change the
+	# score — the same shape as Balatro. A button to end it early was also a
+	# way to farm a payout, so its removal fixes two things at once.
+	var note := Label.new()
+	note.text = "THE ROUND ENDS BY ITSELF\nClear the target to win the blind.\nRun out of throws and it fails."
+	note.add_theme_font_size_override("font_size", 13)
+	note.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(232, 0)
+	end_vbox.add_child(note)
 
 	# --- Inventory strip (bottom-center) -------------------------------------
 	# Six slot buttons that spawn arena dice. Filled slots show their slot
@@ -406,7 +419,7 @@ func _build_hud() -> void:
 	hud_layer.add_child(win_container)
 
 	_win_label = Label.new()
-	_win_label.text = "Target reached!"
+	_win_label.text = "CLEARED!"
 	_win_label.add_theme_font_size_override("font_size", 56)
 	_win_label.add_theme_color_override("font_color", Color(1, 0.85, 0.2))  # warm gold
 	_win_label.modulate.a = 0.0  # hidden until win
@@ -449,14 +462,9 @@ func _create_panel(preset: int, margin: Vector2) -> PanelContainer:
 # Press R to end the round and head to the shop. Arena dice + score are
 # kept until the round actually ends.
 func _unhandled_input(event: InputEvent) -> void:
-	if _round_over:
-		return
-	if event is InputEventKey \
-			and event.pressed \
-			and not event.echo \
-			and event.keycode == KEY_R:
-		_on_end_round_pressed()
-		get_viewport().set_input_as_handled()
+	# There is no key that ends the round any more. The round ends by
+	# itself — see _check_round_end() — so there is nothing to handle here.
+	pass
 
 
 # --- Inventory slot interactions ---------------------------------------------
@@ -473,6 +481,8 @@ func _on_inventory_slot_pressed(slot_index: int) -> void:
 	if not _inventory_available[slot_index]:
 		return  # disabled, but defensive — should be unreachable
 	play_select()  # UI click feedback — fires on press, before any drag motion
+	# The round must not resolve while a die is in mid-air.
+	_drag_in_progress = true
 	_spawn_die_for_inventory(slot_index)
 
 
@@ -531,6 +541,7 @@ func _spawn_die_for_inventory(slot_index: int) -> RigidBody3D:
 # Connected with bind(die, slot_index) on the cancel signal so we know which
 # node to free and which slot to mark available again.
 func _on_inventory_drag_canceled(slot_index: int, die: RigidBody3D) -> void:
+	_drag_in_progress = false
 	if is_instance_valid(die):
 		_arena_dice.erase(die)
 		die.queue_free()
@@ -598,6 +609,8 @@ func _refund_retry() -> void:
 # --- Score / round ------------------------------------------------------------
 
 func _on_die_rolled(score: int, faces: Array[int], notes: Array[String], die) -> void:
+	# The die has settled, so nothing is in mid-drag any more.
+	_drag_in_progress = false
 	# The die is the authority on its own landings. If the landing didn't
 	# count (the die is locked, or it was a debug roll) nothing changes.
 	if not die.last_landing_counted:
@@ -616,10 +629,9 @@ func _on_die_rolled(score: int, faces: Array[int], notes: Array[String], die) ->
 	_update_hud()
 	play_score_sound()  # one chime per settled die; multiple can overlap
 
-	# Trigger the win fade once, the first time we cross the target.
-	if not _won and _total_score >= _target:
-		_won = true
-		_show_win_message()
+	# The round resolves itself: it ends the moment the target is reached,
+	# or the moment there is nothing left that could change the score.
+	_check_round_end()
 
 
 # Sum of every slot's best landing — the round score.
@@ -689,7 +701,8 @@ func _format_last_roll(faces: Array[int], score: int, notes: Array[String]) -> S
 	return text
 
 
-func _show_win_message() -> void:
+func _show_win_message(text: String = "CLEARED!") -> void:
+	_win_label.text = text
 	# Quick fade-in then slow fade-out. Two chained tweens on a single tween
 	# handle both — the second tween starts automatically when the first ends.
 	var tween := create_tween()
@@ -701,20 +714,70 @@ func _show_win_message() -> void:
 
 # --- Ending the round ---------------------------------------------------------
 
-# End the round: pay the player, advance if they hit the target, and send
-# them to the shop.
+# The round resolves itself, the way it does in Balatro.
 #
-# Hitting the target advances the round number (so the next round's target
-# is higher). Missing it means the round number stands and you get to go
-# shopping for better dice — the coins you scored are still yours, so a
-# bad round still moves you forward.
-func _on_end_round_pressed() -> void:
+# SUCCESS: the score reaches the target, and the round ends right there.
+# FAILURE: there is nothing left that could change the score — every slot
+# has been thrown and no die can be re-thrown — and the round ends there too.
+#
+# There is no button and no key to end it early, which means the player can
+# never walk away from a round they were about to lose, and can never bank a
+# payout for a score they did not earn.
+func _check_round_end() -> void:
+	if _round_over or _drag_in_progress:
+		return
+	if _total_score >= _target:
+		_end_round(true)
+	elif not _has_more_moves():
+		_end_round(false)
+
+
+# Is there anything left that could still change the score?
+#
+# Two ways to score: throw a die out of the strip, or re-throw one that is
+# already in the arena. The round is over when neither is possible.
+func _has_more_moves() -> bool:
+	# A slot you have not thrown from yet is still a throw.
+	for available in _inventory_available:
+		if available:
+			return true
+	# A die in the arena that has not been re-thrown can still be re-thrown —
+	# but only while the shared budget lasts.
+	if _retries_left > 0:
+		for die in _arena_dice:
+			if is_instance_valid(die) and bool(die.call("can_land")):
+				return true
+	return false
+
+
+# Resolve the round: say how it ended, give the player a beat to read it,
+# then hand off to the shop.
+func _end_round(cleared: bool) -> void:
 	if _round_over:
 		return
 	_round_over = true
+	if cleared:
+		_show_win_message("CLEARED!")
+	else:
+		_show_win_message("SHORT BY %d" % (_target - _total_score))
+	# A beat, so the last die settles and the player sees the final number
+	# before the screen changes.
+	await get_tree().create_timer(1.2).timeout
+	_finish_round(cleared)
 
-	var payout := _total_score
-	var cleared := _total_score >= _target
+
+# Pay the player and send them to the shop.
+#
+# Clearing a blind pays the score plus a bonus that grows the deeper you
+# are, times the blind's own payout multiplier, and moves you on to the next
+# blind.
+#
+# MISSING a blind pays NOTHING. That is Balatro's rule — a blind you fail is
+# just a blind you have to try again — and it closes a hole that was open
+# before: with a payout for failing, you could farm a blind you could never
+# clear by failing it over and over.
+func _finish_round(cleared: bool) -> void:
+	var payout := 0
 
 	# Capture the blind's identity BEFORE advancing, so the shop's report
 	# names the blind that was actually played.
@@ -725,14 +788,12 @@ func _on_end_round_pressed() -> void:
 	RunState.last_level_name = RunState.current_level_name()
 
 	if cleared:
-		# The blind pays the score plus a bonus that grows the deeper you
-		# are, times the blind's own payout multiplier.
 		payout = RunState.blind_payout(_total_score)
 		RunState.advance_blind()
 	else:
-		# Missed the blind, so you stay on it — but the coins you scored are
-		# still yours, so a bad round still moves you forward in the shop.
-		payout = _total_score
+		# Missed it. You stay on the blind and you keep the coins you
+		# already had, but this attempt pays nothing.
+		payout = 0
 
 	RunState.last_round_payout = payout
 	RunState.add_coins(payout)
