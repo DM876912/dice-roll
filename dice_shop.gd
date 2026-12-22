@@ -23,8 +23,18 @@ const BASE_PRICES := {
 	"marble": 60,
 	"gold": 65,
 	"crimson": 75,
-	"glass": 85,
+	"glass": 70,
 	"ember": 95,
+	"harmony": 70,
+	"twin": 85,
+	"quorum": 75,
+	"solo": 80,
+	"drift": 60,
+	"unbroken": 90,
+	"defiant": 95,
+	"threshold": 85,
+	"parity": 65,
+	"fuse": 100,
 }
 
 # Every copy after the first costs half the base price more than the copy
@@ -61,9 +71,12 @@ static func copy_cost(variant_id: String, owned_count: int) -> int:
 ## and the later levels drop the ones that have stopped earning their price.
 const LEVEL_STOCK := {
 	0: ["bone", "obsidian"],
-	1: ["bone", "obsidian", "marble", "gold"],
-	2: ["obsidian", "marble", "gold", "crimson", "glass"],
-	3: ["marble", "gold", "crimson", "glass", "ember"],
+	1: ["bone", "obsidian", "marble", "gold", "harmony"],
+	2: ["obsidian", "marble", "gold", "crimson", "glass", "quorum", "twin"],
+	3: [
+		"marble", "gold", "crimson", "glass", "ember", "solo", "drift",
+		"unbroken", "defiant", "threshold", "parity", "fuse",
+	],
 }
 
 

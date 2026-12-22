@@ -39,13 +39,13 @@ const LEVELS := [
 			},
 			{
 				"name": "Light Load",
-				"target": 25,
+				"target": 24,
 				"rules": {"min_value": 3, "payout_mult": 1.25},
 				"blurb": "Landings worth less than 3 count for nothing.",
 			},
 			{
 				"name": "The Bouncer",
-				"target": 25,
+				"target": 24,
 				"rules": {"retries_delta": -1, "payout_mult": 1.6},
 				"blurb": "One fewer re-throw. Pick your dice carefully.",
 			},
@@ -56,19 +56,19 @@ const LEVELS := [
 		"blinds": [
 			{
 				"name": "Narrow Path",
-				"target": 18,
+				"target": 17,
 				"rules": {"min_value": 5, "payout_mult": 1.2},
 				"blurb": "Only landings worth 5 or more count.",
 			},
 			{
 				"name": "Glass Ceiling",
-				"target": 27,
+				"target": 28,
 				"rules": {"value_cap": 9, "payout_mult": 1.4},
 				"blurb": "No single landing may score above 9.",
 			},
 			{
 				"name": "The House Edge",
-				"target": 21,
+				"target": 24,
 				"rules": {"min_value": 4, "retries_delta": -1, "payout_mult": 1.9},
 				"blurb": "Landings worth less than 4 count for nothing. One fewer re-throw.",
 			},
@@ -79,19 +79,19 @@ const LEVELS := [
 		"blinds": [
 			{
 				"name": "Mirror Match",
-				"target": 56,
+				"target": 64,
 				"rules": {"value_mult": 2.0, "payout_mult": 1.3},
 				"blurb": "Every landing counts double.",
 			},
 			{
 				"name": "Dead Weight",
-				"target": 25,
+				"target": 34,
 				"rules": {"min_value": 4, "payout_mult": 1.5},
 				"blurb": "Landings worth less than 4 count for nothing.",
 			},
 			{
 				"name": "The Vault",
-				"target": 54,
+				"target": 68,
 				"rules": {"value_mult": 2.0, "retries_delta": -1, "payout_mult": 2.1},
 				"blurb": "Every landing counts double. One fewer re-throw.",
 			},
@@ -102,19 +102,19 @@ const LEVELS := [
 		"blinds": [
 			{
 				"name": "Hairline",
-				"target": 22,
+				"target": 33,
 				"rules": {"value_flat": -1, "payout_mult": 1.5},
 				"blurb": "Every landing counts one less.",
 			},
 			{
 				"name": "Hot Streak",
-				"target": 48,
+				"target": 82,
 				"rules": {"high_threshold": 5, "high_mult": 2.0, "payout_mult": 1.7},
 				"blurb": "Landings worth 5 or more count double.",
 			},
 			{
 				"name": "THE HOUSE",
-				"target": 52,
+				"target": 82,
 				"rules": {
 					"value_mult": 2.0,
 					"min_value": 3,

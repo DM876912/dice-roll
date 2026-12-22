@@ -8,14 +8,23 @@ extends RefCounted
 ##
 ## Scoring order — fixed, so the player can learn it:
 ##   1. start from the face value
-##   2. add the "flat" bonus (applies to every roll)
-##   3. add "face_bonus" for the face that landed
-##   4. add "face_penalty" for the face that landed (stored negative)
-##   5. clamp at zero — a die never scores negative
+##   2. a face transform, if the die has one (a low face that counts as a 6)
+##   3. add the "flat" bonus (applies to every roll)
+##   4. add "face_bonus" for the face that landed
+##   5. add "face_penalty" for the face that landed (stored negative)
+##   6. add "parity_bonus" for an odd or an even face
+##   7. raise it to "face_floor" if the die has one
+##   8. add the loadout bonuses — the ones that make a die part of a BUILD
+##   9. add "blind_floor_bonus" if the blind's floor would have zeroed this
+##   10. clamp at zero — a die never scores negative
 ##
-## "explode_on" is the one rule that isn't pure arithmetic: it needs the die
+## The BLIND's own rules are applied afterwards, to the whole landing, by
+## apply_blind(). A landing is a die coming to rest — including the total of
+## an explosion chain, which is reported as a single landing.
+##
+## "explode_faces" is the one rule that isn't pure arithmetic: it needs the die
 ## to physically roll again, so die.gd drives it. This module just reports
-## which face explodes (0 = no explosion).
+## which faces explode (empty = no explosion).
 
 ## Maximum extra rolls a single die may chain through in one explosion rule.
 ## A chain is the initial roll plus up to this many extra rolls.
@@ -27,14 +36,36 @@ const MAX_EXPLOSIONS := 3
 ##
 ## This is what keeps a round finite. Without a cap, a die in the arena
 ## could be picked up and thrown forever, and since a die keeps its best
-## landing the player could farm points indefinitely — which would make
-## the coin economy meaningless.
+## landing the player could farm points indefinitely — which would make the
+## coin economy meaningless.
 const MAX_LANDINGS := 2
 
 # Per-variant stat definitions.
 #   stat_name  — short label shown under the inventory slot
 #   stat_text  — full sentence, shown in the slot tooltip
 #   rules      — the mechanical effect (see the scoring order above)
+#
+# The rule vocabulary beyond the original flat/face_bonus/face_penalty:
+#
+#   count_bonus      — "same_variant" (per other die of this kind you
+#                       brought), "distinct_variants" (per different kind in
+#                       your loadout), "loadout" (per die you brought), or
+#                       "spares" (per die you own but are not bringing).
+#                       "cap" puts a ceiling on the whole bonus — without
+#                       one, a die that pays per spare would pay more the
+#                       more dice you bought, which is an infinite-money
+#                       exploit rather than a build.
+#   exact_pair_bonus — paid only when you bring exactly this many copies.
+#   exact_pair_count — the count that triggers it (2).
+#   solo_bonus       — paid only when this is the only one of its kind you
+#                       brought.
+#   parity_bonus     — {"odd": N, "even": M}.
+#   face_floor       — the landing counts as at least this.
+#   face_ceiling     — a face at or below face_ceiling_from counts as this.
+#   face_ceiling_from— the cutoff for face_ceiling.
+#   blind_floor_bonus— paid when the blind's floor would have zeroed this.
+#   blind_immune_cap — ignores the blind's scoring cap.
+#   explode_faces    — the faces that explode.
 const STATS := {
 	"classic": {
 		"stat_name": "Plain",
@@ -63,8 +94,8 @@ const STATS := {
 	},
 	"glass": {
 		"stat_name": "Brittle",
-		"stat_text": "+2 to every roll, but a 1 shatters to nothing.",
-		"rules": {"flat": 2, "face_penalty": {1: -3}},
+		"stat_text": "+2 to every roll, but 1s and 2s shatter to nothing.",
+		"rules": {"flat": 2, "face_penalty": {1: -5, 2: -5}},
 	},
 	"ember": {
 		"stat_name": "Kindling",
@@ -75,6 +106,65 @@ const STATS := {
 		"stat_name": "Steady",
 		"stat_text": "+1 to every roll, +2 more on 4s and 5s.",
 		"rules": {"flat": 1, "face_bonus": {4: 1, 5: 1}},
+	},
+
+	# --- The build dice ---------------------------------------------------
+	# These look at your LOADOUT rather than at the face, which is what
+	# makes a loadout a build instead of a shopping list.
+
+	"harmony": {
+		"stat_name": "Harmony",
+		"stat_text": "+1 for every other die of the same kind you brought (up to 3).",
+		"rules": {"count_bonus": {"same_variant": 1, "cap": 3}},
+	},
+	"twin": {
+		"stat_name": "Twin",
+		"stat_text": "Bring exactly two and they score +4 each. Three or more and they score nothing extra.",
+		"rules": {"exact_pair_bonus": 4, "exact_pair_count": 2},
+	},
+	"quorum": {
+		"stat_name": "Quorum",
+		"stat_text": "+1 for every different kind of die in your loadout (up to 3).",
+		"rules": {"count_bonus": {"distinct_variants": 1, "cap": 3}},
+	},
+	"solo": {
+		"stat_name": "Solo",
+		"stat_text": "+3 if it is the only one of its kind you brought.",
+		"rules": {"solo_bonus": 3},
+	},
+	"drift": {
+		"stat_name": "Drift",
+		"stat_text": "+1 for every die you own but are not bringing (up to 3).",
+		"rules": {"count_bonus": {"spares": 1, "cap": 3}},
+	},
+
+	# --- The blind-answering dice ----------------------------------------
+	# Each one exists to beat a specific kind of blind.
+
+	"unbroken": {
+		"stat_name": "Unbroken",
+		"stat_text": "Ignores the blind's scoring cap, and counts as at least 4.",
+		"rules": {"blind_immune_cap": true, "face_floor": 4},
+	},
+	"defiant": {
+		"stat_name": "Defiant",
+		"stat_text": "+4 when the blind's floor would have scored this landing as nothing.",
+		"rules": {"blind_floor_bonus": 4},
+	},
+	"threshold": {
+		"stat_name": "Threshold",
+		"stat_text": "Any face of 3 or less counts as a 6.",
+		"rules": {"face_ceiling": 6, "face_ceiling_from": 3},
+	},
+	"parity": {
+		"stat_name": "Parity",
+		"stat_text": "Odd faces count 3 more. Even faces count 2 less.",
+		"rules": {"parity_bonus": {"odd": 3, "even": -2}},
+	},
+	"fuse": {
+		"stat_name": "Fuse",
+		"stat_text": "A 5 or a 6 scores and the die rolls again (up to 3 extra rolls).",
+		"rules": {"explode_faces": [5, 6]},
 	},
 }
 
@@ -95,8 +185,7 @@ static func get_stat_name(variant_id: String) -> String:
 	var id := variant_id
 	if not STATS.has(id):
 		id = "classic"
-	var entry: Dictionary = STATS[id]
-	var stat_name: String = entry["stat_name"]
+	var stat_name: String = STATS[id]["stat_name"]
 	return stat_name
 
 
@@ -105,24 +194,57 @@ static func get_stat_text(variant_id: String) -> String:
 	var id := variant_id
 	if not STATS.has(id):
 		id = "classic"
-	var entry: Dictionary = STATS[id]
-	var stat_text: String = entry["stat_text"]
+	var stat_text: String = STATS[id]["stat_text"]
 	return stat_text
 
 
-## The face that triggers an explosion, or 0 if this variant doesn't explode.
-static func explode_face(variant_id: String) -> int:
+## The faces that trigger an explosion, or an empty list if this variant
+## doesn't explode.
+static func explode_faces(variant_id: String) -> Array[int]:
 	var rules := get_rules(variant_id)
-	return int(rules.get("explode_on", 0))
+	var out: Array[int] = []
+	if rules.has("explode_faces"):
+		for face in rules["explode_faces"]:
+			out.append(int(face))
+	elif rules.has("explode_on"):
+		var face := int(rules["explode_on"])
+		if face > 0:
+			out.append(face)
+	return out
+
+
+## The first exploding face, or 0. Kept for callers that only want one.
+static func explode_face(variant_id: String) -> int:
+	var faces := explode_faces(variant_id)
+	return faces[0] if faces.size() > 0 else 0
 
 
 ## Convert a landed face into a score for this variant.
 ## Returns { "score": int, "notes": Array[String] } — the notes explain what
 ## the stat did, for HUD feedback.
-static func evaluate(variant_id: String, face_value: int) -> Dictionary:
+##
+## `context` carries the things a die has to look at beyond its own face:
+##   loadout        — Array[String] of the six dice you brought
+##   loadout_counts — variant_id -> how many of it you brought
+##   variant_id     — which die is asking (it can't see its own variant
+##                    otherwise)
+##   owned_total    — how many dice you own in total
+##   blind_rules    — the blind's rules, for the dice that answer them
+static func evaluate(
+	variant_id: String,
+	face_value: int,
+	context: Dictionary = {}
+) -> Dictionary:
 	var rules := get_rules(variant_id)
 	var score := face_value
 	var notes: Array[String] = []
+
+	# A face transform comes first: it changes what the face IS before
+	# anything is added to it.
+	var ceiling_from := int(rules.get("face_ceiling_from", 0))
+	if ceiling_from > 0 and face_value <= ceiling_from:
+		score = int(rules.get("face_ceiling", face_value))
+		notes.append("counts as %d" % score)
 
 	var flat := int(rules.get("flat", 0))
 	if flat != 0:
@@ -141,11 +263,96 @@ static func evaluate(variant_id: String, face_value: int) -> Dictionary:
 		score += penalty
 		notes.append("%s for a %d" % [_signed(penalty), face_value])
 
+	# Parity: odd faces and even faces are worth different amounts.
+	#
+	# The key is worked out with a ternary on purpose. GDScript's `and`/`or`
+	# are STRICT boolean operators — unlike Python, `cond and "odd" or
+	# "even"` evaluates to true/false, not to a string, so the dictionary
+	# lookup would silently never match.
+	var parity: Dictionary = rules.get("parity_bonus", {})
+	if not parity.is_empty():
+		var is_odd := face_value % 2 == 1
+		var parity_key := "odd" if is_odd else "even"
+		if parity.has(parity_key):
+			var pb := int(parity[parity_key])
+			score += pb
+			if is_odd:
+				notes.append("%s for an odd face" % _signed(pb))
+			else:
+				notes.append("%s for an even face" % _signed(pb))
+
+	# A floor on the value itself.
+	var floor_value := int(rules.get("face_floor", 0))
+	if floor_value > 0 and score < floor_value:
+		score = floor_value
+		notes.append("counts as at least %d" % floor_value)
+
+	# The loadout bonuses — the ones that make a die part of a BUILD.
+	var loadout_bonus := _loadout_bonus(rules, context)
+	if loadout_bonus != 0:
+		score += loadout_bonus
+		notes.append("%s from your loadout" % _signed(loadout_bonus))
+
+	# Defiant: paid when the blind's floor would have scored this landing as
+	# nothing. The blind's own floor is applied later, to the whole
+	# landing — so the bonus has to be added here to lift the landing over
+	# that floor.
+	var blind_rules: Dictionary = context.get("blind_rules", {})
+	var blind_min := int(blind_rules.get("min_value", 0))
+	var defiant := int(rules.get("blind_floor_bonus", 0))
+	if blind_min > 0 and score < blind_min and defiant > 0:
+		score += defiant
+		notes.append("%s defiant" % _signed(defiant))
+
 	# A die never scores negative — penalties can zero a face out but not
 	# push the total below zero.
 	score = maxi(score, 0)
 
 	return {"score": score, "notes": notes}
+
+
+## The bonuses a die earns from the shape of your loadout.
+##
+## These are the rules that make a LOADOUT a build rather than a shopping
+## list: the same die is worth different amounts depending on what you
+## brought with it, so "which six dice" becomes the question.
+static func _loadout_bonus(rules: Dictionary, context: Dictionary) -> int:
+	var total := 0
+	var loadout: Array = context.get("loadout", [])
+	var counts: Dictionary = context.get("loadout_counts", {})
+	var variant_id: String = context.get("variant_id", "")
+	var mine := int(counts.get(variant_id, 0))
+
+	var spec: Dictionary = rules.get("count_bonus", {})
+	var count_total := 0
+	if spec.has("same_variant"):
+		count_total += int(spec["same_variant"]) * maxi(0, mine - 1)
+	if spec.has("distinct_variants"):
+		count_total += int(spec["distinct_variants"]) * counts.size()
+	if spec.has("loadout"):
+		count_total += int(spec["loadout"]) * loadout.size()
+	if spec.has("spares"):
+		var owned_total := int(context.get("owned_total", loadout.size()))
+		count_total += int(spec["spares"]) * maxi(0, owned_total - loadout.size())
+	# The cap matters. A die that pays per spare would otherwise pay more
+	# the more dice you bought — which turns the shop into an infinite-money
+	# machine rather than a build.
+	var cap := int(spec.get("cap", 0))
+	if cap > 0:
+		count_total = mini(count_total, cap)
+	total += count_total
+
+	# A bonus that only pays at exactly one count — a pair, and only a pair.
+	var exact_count := int(rules.get("exact_pair_count", 0))
+	if exact_count > 0 and mine == exact_count:
+		total += int(rules.get("exact_pair_bonus", 0))
+
+	# A bonus that only pays when the die stands alone.
+	var solo := int(rules.get("solo_bonus", 0))
+	if solo > 0 and mine == 1:
+		total += solo
+
+	return total
 
 
 ## Apply a blind's rules to one landing's score.
@@ -163,8 +370,15 @@ static func evaluate(variant_id: String, face_value: int) -> Dictionary:
 ##   4. high_mult  — a different multiplier for high landings
 ##   5. value_cap  — a ceiling on a single landing
 ##
+## `die_rules` is the landing die's own rules, so a die that is immune to
+## the blind's cap can say so.
+##
 ## A landing never scores negative.
-static func apply_blind(score: int, rules: Dictionary) -> int:
+static func apply_blind(
+	score: int,
+	rules: Dictionary,
+	die_rules: Dictionary = {}
+) -> int:
 	if rules.is_empty():
 		return maxi(score, 0)
 
@@ -189,7 +403,7 @@ static func apply_blind(score: int, rules: Dictionary) -> int:
 			value = int(round(float(value) * high_mult))
 
 	var cap := int(rules.get("value_cap", 0))
-	if cap > 0 and value > cap:
+	if cap > 0 and value > cap and not bool(die_rules.get("blind_immune_cap", false)):
 		value = cap
 
 	return maxi(value, 0)
@@ -213,12 +427,12 @@ static func expected_value(variant_id: String) -> float:
 ## {score: probability}. Enumerated exactly, so ember's long explosion
 ## chains show up as real possibilities rather than being averaged away.
 ##
-## This is the backbone of the shop: expected value, best-of-N value and
-## the odds of any given score all fall out of this one distribution.
-static func landing_distribution(variant_id: String) -> Dictionary:
-	var explode_face := int(get_rules(variant_id).get("explode_on", 0))
+## The backbone of the shop: expected value, best-of-N value and the odds of
+## any given score all fall out of this one distribution.
+static func landing_distribution(variant_id: String, context: Dictionary = {}) -> Dictionary:
+	var explode := explode_faces(variant_id)
 	var dist: Dictionary = {}
-	_expand_distribution(variant_id, explode_face, 0.0, 1.0, 0, dist)
+	_expand_distribution(variant_id, explode, context, 0.0, 1.0, 0, dist)
 	return dist
 
 
@@ -226,20 +440,21 @@ static func landing_distribution(variant_id: String) -> Dictionary:
 ## faces, tracking the running score and the probability of reaching it.
 static func _expand_distribution(
 	variant_id: String,
-	explode_face: int,
+	explode: Array[int],
+	context: Dictionary,
 	acc_score: float,
 	prob: float,
 	depth: int,
 	dist: Dictionary
 ) -> void:
 	for face in range(1, 7):
-		var score := float(evaluate(variant_id, face)["score"])
+		var score := float(evaluate(variant_id, face, context)["score"])
 		var new_prob := prob / 6.0
-		# The chain continues while the exploding face comes up, up to the
+		# The chain continues while an exploding face comes up, up to the
 		# cap: the first face plus MAX_EXPLOSIONS extra rolls.
-		if face == explode_face and depth < MAX_EXPLOSIONS:
+		if explode.has(face) and depth < MAX_EXPLOSIONS:
 			_expand_distribution(
-				variant_id, explode_face, acc_score + score, new_prob, depth + 1, dist
+				variant_id, explode, context, acc_score + score, new_prob, depth + 1, dist
 			)
 		else:
 			var total := acc_score + score

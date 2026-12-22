@@ -243,6 +243,30 @@ func spare_count(variant_id: String) -> int:
 	return int(owned.get(variant_id, 0)) - loadout.count(variant_id)
 
 
+## The context a die needs to score itself.
+##
+## Some dice are worth different amounts depending on what you brought with
+## them — a Harmony die pays more the more of them you bring, a Solo die
+## pays more the fewer. So a die has to be able to see the loadout, the
+## counts, how many dice you own in total, and what the blind's rules are.
+##
+## `variant_id` is the die asking: it cannot see which kind it is otherwise.
+func round_context(variant_id: String) -> Dictionary:
+	var counts: Dictionary = {}
+	for id in loadout:
+		counts[id] = int(counts.get(id, 0)) + 1
+	var owned_total := 0
+	for id in owned.keys():
+		owned_total += int(owned[id])
+	return {
+		"loadout": loadout,
+		"loadout_counts": counts,
+		"variant_id": variant_id,
+		"owned_total": owned_total,
+		"blind_rules": current_blind_rules(),
+	}
+
+
 ## Bring one more of a die into the arena. Fails if the loadout is full or
 ## you don't own a spare.
 func add_to_loadout(variant_id: String) -> bool:

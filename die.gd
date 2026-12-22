@@ -234,7 +234,7 @@ func _process(delta):
 func _resolve_settle() -> void:
 	_emitted_for_current_roll = true
 	var face := get_top_value()
-	var result: Dictionary = DiceStats.evaluate(variant_id, face)
+	var result: Dictionary = DiceStats.evaluate(variant_id, face, RunState.round_context(variant_id))
 	var score: int = result["score"]
 	var notes: Array = result["notes"]
 
@@ -246,8 +246,8 @@ func _resolve_settle() -> void:
 	# Does this variant explode on the face that just landed? If so, score it
 	# and tumble again instead of reporting — the chain keeps going until a
 	# non-exploding face lands or the chain cap is reached.
-	var explode_face := DiceStats.explode_face(variant_id)
-	if explode_face > 0 and face == explode_face and _chain_faces.size() <= DiceStats.MAX_EXPLOSIONS:
+	var explode_faces := DiceStats.explode_faces(variant_id)
+	if explode_faces.has(face) and _chain_faces.size() <= DiceStats.MAX_EXPLOSIONS:
 		_chain_notes.append("explodes")
 		_rethrow()
 		return
@@ -255,7 +255,9 @@ func _resolve_settle() -> void:
 	# Chain complete — report it as a single roll.
 	if _chain_faces.size() > 1:
 		_chain_notes.append("%d-roll chain" % _chain_faces.size())
-	var blind_score := DiceStats.apply_blind(_chain_score, RunState.current_blind_rules())
+	var blind_score := DiceStats.apply_blind(
+		_chain_score, RunState.current_blind_rules(), DiceStats.get_rules(variant_id)
+	)
 	if blind_score != _chain_score:
 		_chain_notes.append("blind %d → %d" % [_chain_score, blind_score])
 	_record_landing(blind_score, _debug_roll)
@@ -322,7 +324,9 @@ var _holding_retry: bool = false
 func _finalize_pending_chain() -> void:
 	if _chain_faces.is_empty():
 		return
-	var blind_score := DiceStats.apply_blind(_chain_score, RunState.current_blind_rules())
+	var blind_score := DiceStats.apply_blind(
+		_chain_score, RunState.current_blind_rules(), DiceStats.get_rules(variant_id)
+	)
 	if blind_score != _chain_score:
 		_chain_notes.append("blind %d → %d" % [_chain_score, blind_score])
 	_record_landing(blind_score)

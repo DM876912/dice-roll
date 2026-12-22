@@ -34,6 +34,7 @@ func _ready() -> void:
 	_test_stats()
 	_test_run_state()
 	_test_blinds()
+	_test_new_dice()
 	# These two are coroutines (they await a frame to let the scene settle),
 	# so they MUST be awaited — otherwise they run on AFTER the summary
 	# prints and their assertions never make it into the totals.
@@ -123,8 +124,8 @@ func _test_stats() -> void:
 	# Bloodletter: a 6 counts as 12, a 1 is worth nothing → 0,2,3,4,5,12.
 	_check_close("crimson EV is 26/6", DiceStats.expected_value("crimson"), 26.0 / 6.0)
 
-	# Brittle: +2 every roll but a 1 shatters → 0,4,5,6,7,8.
-	_check_close("glass EV is 5.0", DiceStats.expected_value("glass"), 5.0)
+	# Brittle: +2 every roll but 1s and 2s shatter → 0,0,5,6,7,8.
+	_check_close("glass EV is 26/6", DiceStats.expected_value("glass"), 26.0 / 6.0)
 
 	# Steady: +1 every roll, +2 more on 4s and 5s → 2,3,4,6,7,7.
 	_check_close("marble EV is 29/6", DiceStats.expected_value("marble"), 29.0 / 6.0)
@@ -321,7 +322,7 @@ func _test_blinds() -> void:
 	RunState.advance_blind()
 	_check_eq("clearing the boss blind moves to the next level", RunState.level_index, 1)
 	_check_eq("the next level starts on its small blind", RunState.blind_index, 0)
-	_check_eq("the next level has its own target", RunState.current_target(), 18)
+	_check_eq("the next level has its own target", RunState.current_target(), 17)
 
 	# A blind's payout multiplier is what makes a hard blind worth the
 	# risk, so it has to be doing something.
@@ -333,7 +334,127 @@ func _test_blinds() -> void:
 	RunState.reset_progress()
 
 
-# --- 4. The arena -------------------------------------------------------------
+# --- 4. The new dice ---------------------------------------------------------
+
+func _test_new_dice() -> void:
+	_section_header("New dice")
+
+	# Glass is brittle for real now: 1s AND 2s shatter.
+	_check_eq("glass shatters a 1", DiceStats.evaluate("glass", 1)["score"], 0)
+	_check_eq("glass shatters a 2", DiceStats.evaluate("glass", 2)["score"], 0)
+	_check_eq("glass scores a 3 as 5", DiceStats.evaluate("glass", 3)["score"], 5)
+	_check_eq("glass scores a 6 as 8", DiceStats.evaluate("glass", 6)["score"], 8)
+
+	# Harmony pays for the copies of itself you brought.
+	var harmony_three := _ctx(
+		["harmony", "harmony", "harmony", "classic", "classic", "classic"],
+		{"harmony": 3, "classic": 3}, "harmony", 6, {}
+	)
+	var harmony_four := _ctx(
+		["harmony", "harmony", "harmony", "harmony", "classic", "classic"],
+		{"harmony": 4, "classic": 2}, "harmony", 6, {}
+	)
+	_check_eq("harmony pays for its siblings", DiceStats.evaluate("harmony", 4, harmony_three)["score"], 6)
+	_check_eq("harmony is capped", DiceStats.evaluate("harmony", 4, harmony_four)["score"], 7)
+
+	# Twin pays at exactly two, and at nothing at three.
+	var twin_two := _ctx(
+		["twin", "twin", "classic", "classic", "classic", "classic"],
+		{"twin": 2, "classic": 4}, "twin", 6, {}
+	)
+	var twin_three := _ctx(
+		["twin", "twin", "twin", "classic", "classic", "classic"],
+		{"twin": 3, "classic": 3}, "twin", 6, {}
+	)
+	_check_eq("twin pays for exactly two", DiceStats.evaluate("twin", 4, twin_two)["score"], 8)
+	_check_eq("twin pays nothing for three", DiceStats.evaluate("twin", 4, twin_three)["score"], 4)
+
+	# Quorum pays for variety — and is capped, or six kinds would be broken.
+	var quorum_ctx := _ctx(
+		["quorum", "bone", "gold", "crimson", "glass", "ember"],
+		{"quorum": 1, "bone": 1, "gold": 1, "crimson": 1, "glass": 1, "ember": 1},
+		"quorum", 6, {}
+	)
+	_check_eq("quorum is capped", DiceStats.evaluate("quorum", 4, quorum_ctx)["score"], 7)
+
+	# Solo pays when it stands alone.
+	var solo_ctx := _ctx(
+		["solo", "bone", "gold", "crimson", "glass", "ember"],
+		{"solo": 1, "bone": 1, "gold": 1, "crimson": 1, "glass": 1, "ember": 1},
+		"solo", 6, {}
+	)
+	_check_eq("solo pays for standing alone", DiceStats.evaluate("solo", 4, solo_ctx)["score"], 7)
+
+	# Drift pays for the dice you left behind — capped, or buying more dice
+	# would make every die better and the shop would print money.
+	var drift_ctx := _ctx(
+		["drift", "classic", "classic", "classic", "classic", "classic"],
+		{"drift": 1, "classic": 5}, "drift", 12, {}
+	)
+	_check_eq("drift is capped", DiceStats.evaluate("drift", 4, drift_ctx)["score"], 7)
+
+	# Unbroken ignores the blind's cap; a normal die does not.
+	var cap_rules := {"value_cap": 9}
+	_check_eq("unbroken ignores the blind's cap",
+		DiceStats.apply_blind(14, cap_rules, DiceStats.get_rules("unbroken")), 14)
+	_check_eq("a normal die is capped",
+		DiceStats.apply_blind(14, cap_rules, DiceStats.get_rules("marble")), 9)
+
+	# Defiant is paid when the blind's floor would have zeroed the landing.
+	var floor_rules := {"min_value": 5}
+	var defiant_ctx := _ctx(
+		["defiant", "classic", "classic", "classic", "classic", "classic"],
+		{"defiant": 1, "classic": 5}, "defiant", 6, floor_rules
+	)
+	var plain_ctx := _ctx(
+		["classic", "classic", "classic", "classic", "classic", "classic"],
+		{"classic": 6}, "classic", 6, floor_rules
+	)
+	_check_eq("defiant pays under a floor", DiceStats.evaluate("defiant", 3, defiant_ctx)["score"], 7)
+	_check_eq("a plain die does not", DiceStats.evaluate("classic", 3, plain_ctx)["score"], 3)
+
+	# Threshold turns a low face into a 6.
+	_check_eq("threshold counts a 2 as 6", DiceStats.evaluate("threshold", 2)["score"], 6)
+	_check_eq("threshold leaves a 5 alone", DiceStats.evaluate("threshold", 5)["score"], 5)
+
+	# Parity.
+	_check_eq("parity pays for odd faces", DiceStats.evaluate("parity", 5)["score"], 8)
+	_check_eq("parity charges for even faces", DiceStats.evaluate("parity", 4)["score"], 2)
+
+	# Fuse explodes on a 5 or a 6.
+	_check("fuse explodes on a 5", 5 in DiceStats.explode_faces("fuse"))
+	_check("fuse explodes on a 6", 6 in DiceStats.explode_faces("fuse"))
+	_check("ember only explodes on a 6", DiceStats.explode_faces("ember") == [6])
+
+	# Every new die is a real, registered die: it has a stat, an appearance
+	# and a price, and the shop will sell it.
+	for id in ["harmony", "twin", "quorum", "solo", "drift", "unbroken",
+			"defiant", "threshold", "parity", "fuse"]:
+		_check("%s has a stat" % id, DiceStats.get_stat_text(id) != "")
+		_check("%s has an appearance" % id, DiceVariants.get_display_name(id) != "")
+		_check("%s has a price" % id, DiceShop.BASE_PRICES.has(id))
+
+	RunState.reset_progress()
+
+
+## Build the context a die scores itself with.
+func _ctx(
+	loadout: Array,
+	counts: Dictionary,
+	variant_id: String,
+	owned_total: int,
+	blind_rules: Dictionary
+) -> Dictionary:
+	return {
+		"loadout": loadout,
+		"loadout_counts": counts,
+		"variant_id": variant_id,
+		"owned_total": owned_total,
+		"blind_rules": blind_rules,
+	}
+
+
+# --- 5. The arena -------------------------------------------------------------
 
 func _test_arena() -> void:
 	_section_header("Arena")
@@ -412,7 +533,7 @@ func _test_arena() -> void:
 	await get_tree().process_frame
 
 
-# --- 5. The shop --------------------------------------------------------------
+# --- 6. The shop --------------------------------------------------------------
 
 func _test_shop() -> void:
 	_section_header("Shop")
