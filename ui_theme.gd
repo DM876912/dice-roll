@@ -1,7 +1,7 @@
 extends RefCounted
 ## The shared look for every screen in dice-roll.
 ##
-## One place decides how the game looks: the pixel font, the colours, and
+## One place decides how the game looks: the font, the colours, and
 ## the nine-slice style boxes that turn flat rectangles into chunky bevelled
 ## panels. The shop, the arena HUD and the main menu all pull from here, so
 ## they read as one game instead of three.
@@ -28,8 +28,15 @@ extends RefCounted
 ## in agreement.
 
 const ART_DIR := "res://art/ui/"
-const FONT_REGULAR := "res://fonts/pixelify-regular.woff2"
-const FONT_BOLD := "res://fonts/pixelify-bold.woff2"
+
+## The font. Lato — a clean sans, not a pixel face.
+##
+## The pixel font was unreadable at the sizes this UI runs at (13-16px), and
+## the shop is full of small numbers: prices, EVs, counts. Balatro's own UI
+## text is a smooth sans over chunky art, so a smooth sans here matches the
+## reference better than a pixel face does.
+const FONT_REGULAR := "res://fonts/lato-regular.ttf"
+const FONT_BOLD := "res://fonts/lato-bold.ttf"
 
 # The palette. Balatro-ish: a dark blue room, cream cards, saturated
 # accents, and gold for anything to do with money.
@@ -76,7 +83,7 @@ static func tex(name: String) -> Texture2D:
 	return texture
 
 
-## The pixel font, cached. Returns null if the font is missing, so a
+## The font, cached. Returns null if the font is missing, so a
 ## missing file leaves the default font rather than crashing the screen.
 static func font(bold: bool = false) -> Font:
 	var key := "bold" if bold else "regular"
@@ -208,7 +215,7 @@ static func style_panel(panel_node: PanelContainer, kind: String = "dark",
 # Theme
 # --------------------------------------------------------------------------
 
-## A Theme carrying the pixel font and the button/panel styles.
+## A Theme carrying the font and the button/panel styles.
 ##
 ## Applied to the root Control of the shop and the menu. The arena's HUD
 ## lives on a CanvasLayer, which is not a Control, so the theme does NOT
@@ -244,7 +251,7 @@ static func build_theme() -> Theme:
 # Small building blocks
 # --------------------------------------------------------------------------
 
-## A pixel-font label with the shop's colours already applied.
+## A label with the shop's colours already applied.
 static func make_label(text: String, size: int = 16, colour: Color = CREAM,
 		bold: bool = false) -> Label:
 	var label := Label.new()

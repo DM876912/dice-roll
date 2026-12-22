@@ -23,10 +23,18 @@ var save_path: String = "user://dice_roll_save.json"
 const LOADOUT_SIZE := 6
 
 ## Coins you start a fresh run with.
+##
+## Zero, like Balatro: the run starts with nothing, and the first blind's
+## reward is the first money you ever see. Every price in the shop is set
+## against that — a blind pays $3-$5 plus a tenth of your score, so the
+## first purchase is always one blind away.
 const STARTING_COINS := 0
 
 ## Price of the one-off upgrade that grants every die an extra landing.
-const REFINED_HANDS_COST := 180
+##
+## Balatro prices its permanent power-ups in the same range as a good
+## joker ($8-$12), because that is what a blind or two of saving buys.
+const REFINED_HANDS_COST := 12
 
 ## How many re-throws a die gets per round, on top of the throw it made
 ## from the inventory strip. Shared across all six dice — so the player has

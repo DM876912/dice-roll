@@ -306,10 +306,9 @@ func _initialize() -> void:
 					100.0 * clear_rate, target,
 				])
 
-			# Pay out and move on.
-			var bonus := Levels.BLIND_BONUS_BASE + Levels.BLIND_BONUS_STEP * maxi(0, level_index)
-			var mult := float(rules.get("payout_mult", 1.0))
-			coins += int(round((mean + bonus) * mult))
+			# Pay out and move on. The blind's flat reward plus a tenth of the
+			# score — the same formula the game pays out with.
+			coins += Levels.blind_payout(int(round(mean)), level_index, blind_index)
 
 	print("")
 	print("=== Reachability ===")

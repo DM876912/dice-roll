@@ -31,7 +31,7 @@ func _ready() -> void:
 	RunState.reset_progress()
 
 	# --- the shop, with a real economy behind it so the screen is full ---
-	RunState.coins = 420
+	RunState.coins = 12
 	RunState.level_index = 2
 	RunState.owned = {
 		"classic": 6, "bone": 1, "obsidian": 2, "marble": 2, "gold": 1,

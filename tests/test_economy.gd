@@ -227,10 +227,21 @@ func _test_run_state() -> void:
 		RunState.add_to_loadout("bone")
 	_check("the loadout stays capped at 6", RunState.loadout.size() <= RunState.LOADOUT_SIZE)
 
-	# Payout grows with the level, and each blind multiplies it.
-	_check_eq("the first blind pays score + 20", RunState.blind_payout(20), 40)
+	# Payout is Balatro-shaped: a flat reward for the KIND of blind plus a
+	# tenth of the score. It does NOT grow with the level — the level
+	# shows up in the score, which is where the money comes from.
+	_check_eq("the small blind pays 3 plus a tenth of the score",
+		RunState.blind_payout(20), 5)
+	RunState.blind_index = 1
+	_check_eq("the big blind pays 4 plus a tenth of the score",
+		RunState.blind_payout(20), 6)
+	RunState.blind_index = 2
+	_check_eq("the boss blind pays 5 plus a tenth of the score",
+		RunState.blind_payout(20), 7)
+	RunState.blind_index = 0
 	RunState.level_index = 1
-	_check_eq("a deeper blind pays score + 25, times its multiplier", RunState.blind_payout(20), 54)
+	_check_eq("the level does not change the flat reward",
+		RunState.blind_payout(20), 5)
 	RunState.level_index = 0
 	RunState.blind_index = 0
 
@@ -324,11 +335,11 @@ func _test_blinds() -> void:
 	_check_eq("the next level starts on its small blind", RunState.blind_index, 0)
 	_check_eq("the next level has its own target", RunState.current_target(), 17)
 
-	# A blind's payout multiplier is what makes a hard blind worth the
-	# risk, so it has to be doing something.
+	# A harder blind is worth more: the boss blind's flat reward is bigger
+	# than the small blind's, so the risk is paid for.
 	RunState.reset_progress()
 	var first_payout := RunState.blind_payout(20)
-	RunState.blind_index = 1
+	RunState.blind_index = 2
 	_check("a later blind pays more for the same score", RunState.blind_payout(20) > first_payout)
 
 	RunState.reset_progress()
@@ -553,7 +564,7 @@ func _test_shop() -> void:
 	_section_header("Shop")
 
 	RunState.reset_progress()
-	RunState.add_coins(500)
+	RunState.add_coins(50)
 
 	var shop = load("res://shop.tscn").instantiate()
 	add_child(shop)
@@ -568,7 +579,7 @@ func _test_shop() -> void:
 	# blind ahead a decision — the shop's stock and the blind's rule have
 	# to be read together.
 	_check("a die that isn't stocked can't be bought", not RunState.buy_die("ember"))
-	_check_eq("the refused buy left the coins alone", RunState.coins, 500)
+	_check_eq("the refused buy left the coins alone", RunState.coins, 50)
 
 	# Buying through the shop's own handler.
 	var stocked: String = DiceShop.stock_for_level(RunState.level_index)[0]

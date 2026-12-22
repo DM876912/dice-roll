@@ -19,7 +19,12 @@ extends RefCounted
 ##   high_threshold— landings AT OR ABOVE this score get high_mult instead.
 ##   high_mult     — the multiplier for high landings (1.0 = no change).
 ##   retries_delta — changes the round's shared re-throw budget.
-##   payout_mult   — multiplies this blind's payout.
+##
+## There is no payout rule. Balatro's blind reward does not depend on how
+## deep you are — the Small Blind pays $3 and the Boss Blind pays $5 on
+## every ante — and neither does this one. What DOES grow with depth is
+## your SCORE, because the targets are higher, and a score is worth money.
+## See blind_payout() at the bottom of this file.
 ##
 ## Rules are deliberately value-based rather than face-based. A face rule
 ## ("only 4s, 5s and 6s count") has to be applied inside the explosion chain,
@@ -34,19 +39,19 @@ const LEVELS := [
 			{
 				"name": "First Drink",
 				"target": 24,
-				"rules": {"payout_mult": 1.0},
+				"rules": {},
 				"blurb": "Nothing unusual. Get your dice down.",
 			},
 			{
 				"name": "Light Load",
 				"target": 24,
-				"rules": {"min_value": 3, "payout_mult": 1.25},
+				"rules": {"min_value": 3},
 				"blurb": "Landings worth less than 3 count for nothing.",
 			},
 			{
 				"name": "The Bouncer",
 				"target": 24,
-				"rules": {"retries_delta": -1, "payout_mult": 1.6},
+				"rules": {"retries_delta": -1},
 				"blurb": "One fewer re-throw. Pick your dice carefully.",
 			},
 		],
@@ -57,19 +62,19 @@ const LEVELS := [
 			{
 				"name": "Narrow Path",
 				"target": 17,
-				"rules": {"min_value": 5, "payout_mult": 1.2},
+				"rules": {"min_value": 5},
 				"blurb": "Only landings worth 5 or more count.",
 			},
 			{
 				"name": "Glass Ceiling",
 				"target": 28,
-				"rules": {"value_cap": 9, "payout_mult": 1.4},
+				"rules": {"value_cap": 9},
 				"blurb": "No single landing may score above 9.",
 			},
 			{
 				"name": "The House Edge",
 				"target": 24,
-				"rules": {"min_value": 4, "retries_delta": -1, "payout_mult": 1.9},
+				"rules": {"min_value": 4, "retries_delta": -1},
 				"blurb": "Landings worth less than 4 count for nothing. One fewer re-throw.",
 			},
 		],
@@ -79,20 +84,20 @@ const LEVELS := [
 		"blinds": [
 			{
 				"name": "Mirror Match",
-				"target": 64,
-				"rules": {"value_mult": 2.0, "payout_mult": 1.3},
+				"target": 60,
+				"rules": {"value_mult": 2.0},
 				"blurb": "Every landing counts double.",
 			},
 			{
 				"name": "Dead Weight",
-				"target": 34,
-				"rules": {"min_value": 4, "payout_mult": 1.5},
+				"target": 32,
+				"rules": {"min_value": 4},
 				"blurb": "Landings worth less than 4 count for nothing.",
 			},
 			{
 				"name": "The Vault",
-				"target": 68,
-				"rules": {"value_mult": 2.0, "retries_delta": -1, "payout_mult": 2.1},
+				"target": 64,
+				"rules": {"value_mult": 2.0, "retries_delta": -1},
 				"blurb": "Every landing counts double. One fewer re-throw.",
 			},
 		],
@@ -102,19 +107,19 @@ const LEVELS := [
 		"blinds": [
 			{
 				"name": "Hairline",
-				"target": 33,
-				"rules": {"value_flat": -1, "payout_mult": 1.5},
+				"target": 30,
+				"rules": {"value_flat": -1},
 				"blurb": "Every landing counts one less.",
 			},
 			{
 				"name": "Hot Streak",
-				"target": 82,
-				"rules": {"high_threshold": 5, "high_mult": 2.0, "payout_mult": 1.7},
+				"target": 74,
+				"rules": {"high_threshold": 5, "high_mult": 2.0},
 				"blurb": "Landings worth 5 or more count double.",
 			},
 			{
 				"name": "THE HOUSE",
-				"target": 82,
+				"target": 76,
 				"rules": {
 					"value_mult": 2.0,
 					"min_value": 3,
@@ -176,17 +181,27 @@ static func rules_summary(level_index: int, blind_index: int) -> String:
 	return str(blind.get("blurb", ""))
 
 
-## The flat payout bonus before the blind's payout multiplier. Kept here so
-## the blind table and the payout maths live in one place.
-const BLIND_BONUS_BASE := 20
-const BLIND_BONUS_STEP := 5
+## The blind's flat reward, by KIND — Small, Big, Boss.
+##
+## These are Balatro's numbers: $3, $4, $5. The reward depends on how hard
+## the blind is, not on how deep into the run you are, and it does not
+## change as the run goes on. That is what keeps the shop a decision all
+## way down instead of a formality once the numbers get big.
+const BLIND_REWARD := {0: 3, 1: 4, 2: 5}
+
+## Your score is worth money too: a tenth of a point is a coin.
+##
+## So a blind pays its flat reward plus a tenth of the score you hit it
+## with. Beat the target and the score grows — which is how income grows
+## as the run deepens, exactly the way it does in Balatro: your build gets
+## stronger, so the same blind is worth more.
+const SCORE_COIN_DIVISOR := 10
 
 
-## Coins for clearing a blind: the score itself plus a flat bonus that grows
-## with how deep into the run you are, multiplied by the blind's payout
-## multiplier.
+## Coins for clearing a blind: the blind's flat reward plus a tenth of the
+## score. A blind you MISS pays nothing — the score money only comes with
+## the clear, so a blind you can't beat can never be farmed.
 static func blind_payout(score: int, level_index: int, blind_index: int) -> int:
-	var bonus := BLIND_BONUS_BASE + BLIND_BONUS_STEP * maxi(0, level_index)
-	var rules := get_rules(level_index, blind_index)
-	var mult := float(rules.get("payout_mult", 1.0))
-	return int(round((score + bonus) * mult))
+	var reward := int(BLIND_REWARD.get(blind_index, BLIND_REWARD[0]))
+	var score_money := int(floor(float(score) / float(SCORE_COIN_DIVISOR)))
+	return reward + maxi(0, score_money)

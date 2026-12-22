@@ -28,8 +28,8 @@ func _initialize() -> void:
 		"prices": {},
 		"levels": [],
 		"economy": {
-			"blind_bonus_base": Levels.BLIND_BONUS_BASE,
-			"blind_bonus_step": Levels.BLIND_BONUS_STEP,
+			"blind_reward": Levels.BLIND_REWARD,
+			"score_coin_divisor": Levels.SCORE_COIN_DIVISOR,
 			"base_retries": RunStateScript.BASE_RETRIES,
 			"loadout_size": RunStateScript.LOADOUT_SIZE,
 			"max_landings": DiceStats.MAX_LANDINGS,

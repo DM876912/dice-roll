@@ -10,7 +10,8 @@ extends Node3D
 ##     vignette so the cloth is brightest in the middle, a painted double
 ##     gold border and a scatter of very faint suit motifs;
 ##   * a raised gold rail around the cloth;
-##   * a near-black room and near-black walls;
+##   * a light grey room — the walls were near-black, which made the far
+##     end of the table disappear into a void;
 ##   * a warm key light from above/front that casts the dice's shadows,
 ##     a cool fill from the other side and a soft overhead lamp that gives
 ##     the table its pool of light.
@@ -33,9 +34,23 @@ const FELT_GOLD := Color("e6bd63")     # the painted border line
 const MOTIF_INK := Color("a8dcc4")     # the faint suit motifs
 const RAIL_GOLD := Color("8a6522")
 const RAIL_BASE := Color("5f4214")
-const WALL_DARK := Color("0c0e1a")
-const BACKDROP_LOW := Color("04050a")  # the top of the room backdrop
-const BACKDROP_HIGH := Color("18203c") # where the backdrop meets the floor
+
+## The room. The walls are LIGHT GREY, not black.
+##
+## They were near-black, and the result was a room you could not see: the
+## dice floated in a void and the far wall of the table was invisible.
+## A light grey room reads as a room, and the dark dice (obsidian, parity)
+## still silhouette against it.
+const WALL_GREY := Color("a7acb7")
+## The floor slab under the table stays dark — it is barely seen, and a
+## dark floor keeps the cloth the brightest thing in the room.
+const FLOOR_DARK := Color("1a1c24")
+## The backdrop quads sit just inside the walls, so they ARE the walls as
+## far as the player is concerned. They are unlit, so these are the exact
+## colours on screen: light grey where the table lamp reaches the wall,
+## a shade darker towards the ceiling and the corners.
+const BACKDROP_LOW := Color("767b86")  # the top of the room backdrop
+const BACKDROP_HIGH := Color("b9bec8") # where the backdrop meets the floor
 const KEY_LIGHT := Color(1.0, 0.86, 0.66)
 const FILL_LIGHT := Color(0.42, 0.52, 0.85)
 
@@ -88,7 +103,7 @@ func _ready() -> void:
 # The cloth
 # --------------------------------------------------------------------------
 ## The ground under the table is the scene's own floor slab, which is
-## dressed black in _style_shell(). There is no separate ground plane: a
+## dressed dark in _style_shell(). There is no separate ground plane: a
 ## big one would catch the key light outside the walls and read as a lit
 ## patch beyond the room.
 func _build_cloth() -> void:
@@ -205,9 +220,10 @@ func _build_backdrop() -> void:
 	_add_backdrop(mat, Vector3(8.47, 6.9, 0.0), Vector2(21.1, 13.2), -90.0)
 
 	# The tops of the walls catch the key light and read as two stray
-	# lines across the dark room. Cap them with unlit black.
+	# lines across the room. Cap them with unlit grey, a shade darker
+	# than the wall so the edge still reads as an edge.
 	var cap := StandardMaterial3D.new()
-	cap.albedo_color = Color(0.02, 0.02, 0.035)
+	cap.albedo_color = Color("6f747f")
 	cap.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_add_wall_cap(cap, Vector3(0.0, 11.94, -10.1), Vector3(17.3, 0.12, 1.3))
 	_add_wall_cap(cap, Vector3(-7.6, 14.54, 0.2), Vector3(1.3, 0.12, 19.4))
@@ -319,20 +335,25 @@ func _find_key_light() -> DirectionalLight3D:
 
 
 # --------------------------------------------------------------------------
-# The walls and the floor slab go nearly black
+# The walls go light grey, the floor slab stays dark
 # --------------------------------------------------------------------------
 func _style_shell() -> void:
 	var parent := get_parent()
 	if parent == null:
 		return
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = WALL_DARK
-	mat.roughness = 0.92
-	mat.metallic = 0.0
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = WALL_GREY
+	wall_mat.roughness = 0.92
+	wall_mat.metallic = 0.0
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = FLOOR_DARK
+	floor_mat.roughness = 0.92
+	floor_mat.metallic = 0.0
 	for node_name in ["Floor", "FrontWall", "LeftWall", "RightWall"]:
 		var node := parent.get_node_or_null(NodePath(node_name))
 		if node == null:
 			continue
+		var mat := floor_mat if node_name == "Floor" else wall_mat
 		# The walls are thirteen units tall. If they cast shadows they
 		# throw one right across the cloth, so the scenery is lit but does
 		# not block the light. A CSG shape draws through an internal

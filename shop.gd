@@ -493,6 +493,10 @@ func _make_loadout_row(index: int) -> Control:
 		DieCard.attach(die_label, _die_card, variant_id)
 		var icon := _die_icon(variant_id)
 		if icon:
+			# The icon has to be a child of the row BEFORE it can be moved
+			# within it — move_child on a node that isn't a child yet is an
+			# error, and the icon silently never appears.
+			row.add_child(icon)
 			row.move_child(icon, 1)
 
 	var remove_btn := Button.new()

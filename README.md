@@ -45,13 +45,15 @@ This is the part that makes it a game rather than a toy.
 
 **Dice can't be farmed.** A die that has used both its landings is locked — pick it up and it won't score again. Without that cap, a die in the arena could be thrown forever and the coin economy would mean nothing.
 
-**Getting paid.** Hit the target and you advance to the next round and collect `score + 20 + 5 × (round − 1)` coins. Miss it and you keep the points you scored but stay on the same round — the shop is still open, so you can buy a better die and try again.
+**Getting paid.** Hit the target and you advance to the next round and collect the blind's reward plus a tenth of your score — Balatro's blind reward is a flat $3/$4/$5 depending on the KIND of blind, and a tenth of a point is a coin. So the first blind pays `3 + score ÷ 10`, and a boss blind pays `5 + score ÷ 10`. Miss it and you keep the points you scored but stay on the same round — the shop is still open, so you can buy a better die and try again.
+
+**The economy is Balatro's.** A fresh run starts with **0 coins**, and the shop is priced against that: dice cost **$3 to $10**, the same at every level of the run (Balatro never reprices an item as the run deepens — what changes is what you can afford). One blind's income buys roughly one die: the cheap one twice over, the $10 one if you saved for it. The reward does NOT grow with depth — what grows is your SCORE, because the targets are higher, so a deeper blind pays more the better you play it. Miss a blind and it pays nothing, so a blind you can't beat can never be farmed.
 
 **The shop.** Coins buy dice. Each die costs more than the last copy of itself (1×, 1.5×, 2× the base price), so stacking one flavour is a luxury.
 
 **The loadout is the actual strategy.** You own whatever you've bought; you bring exactly six. Owning a great die is worthless if you can't bring it, so the loadout screen is where the real choice happens — and your dice's expected value is shown right there so you can compare.
 
-**Refined hands** (one-off, 180 coins) buys every round one extra re-throw.
+**Refined hands** (one-off, 12 coins) buys every round one extra re-throw.
 
 ## Goal
 

@@ -17,24 +17,31 @@ const DiceStats = preload("res://dice_stats.gd")
 
 # First-copy price per die. "classic" is the starter die — you begin with
 # six of them and they're not for sale, so the shop list is everything else.
+#
+# These are Balatro's price scale: small flat numbers, $3 to $10, the same
+# at every level of the run. Balatro never reprices an item as the run
+# deepens, and neither does this — what changes is what you can afford,
+# not what things cost. A blind pays $3-$5 plus a tenth of your score, so
+# one blind's income buys roughly one die: a cheap one twice over, a
+# top-priced one if you saved for it.
 const BASE_PRICES := {
-	"bone": 30,
-	"obsidian": 45,
-	"marble": 60,
-	"gold": 65,
-	"crimson": 75,
-	"glass": 70,
-	"ember": 95,
-	"harmony": 70,
-	"twin": 85,
-	"quorum": 75,
-	"solo": 80,
-	"drift": 60,
-	"unbroken": 90,
-	"defiant": 95,
-	"threshold": 85,
-	"parity": 65,
-	"fuse": 100,
+	"bone": 3,
+	"obsidian": 5,
+	"marble": 6,
+	"gold": 7,
+	"crimson": 8,
+	"glass": 7,
+	"ember": 10,
+	"harmony": 7,
+	"twin": 9,
+	"quorum": 8,
+	"solo": 8,
+	"drift": 6,
+	"unbroken": 9,
+	"defiant": 10,
+	"threshold": 9,
+	"parity": 7,
+	"fuse": 10,
 }
 
 # Every copy after the first costs half the base price more than the copy
