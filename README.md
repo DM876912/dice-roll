@@ -37,7 +37,7 @@ godot --headless res://tests/test_economy.tscn
 
 This is the part that makes it a game rather than a toy.
 
-**A round.** Each round has a **target** (20 in round 1, rising 5 a round to a cap of 45). Throw your dice until you hit it, then end the round.
+**A round.** Each round has a **target**, set by the blind you are up against. A run is four levels of three blinds each (Small, Big, Boss), and the targets climb from 24 in the Rookie Table to the high 70s at THE HOUSE. Throw your dice until you hit the target, then end the round.
 
 **Re-throws are a shared budget.** Each die gets two landings: the throw from the strip, plus one re-throw of the die once it's sitting in the arena. But re-throws come from a **shared budget of 3 for the whole round** — so you can't re-throw all six dice, you have to pick which ones deserve a second chance. That's the round's one real decision.
 
