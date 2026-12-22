@@ -15,6 +15,7 @@ const DiceShop = preload("res://dice_shop.gd")
 const DiceStats = preload("res://dice_stats.gd")
 const DiceVariants = preload("res://dice_variants.gd")
 const DieCard = preload("res://die_card.gd")
+const UITheme = preload("res://ui_theme.gd")
 
 const GAME_SCENE := "res://World.tscn"
 const SHOP_TITLE := "SHOP"
@@ -27,6 +28,11 @@ const COLUMN_WIDTH := 380
 const GOLD := Color(1, 0.85, 0.2)
 const DIM := Color(1, 1, 1, 0.55)
 
+# The background. It is rebuilt with the shop, so it is kept by reference
+# rather than by type — the old code skipped ColorRect children when
+# clearing, and the felt is a TextureRect now.
+var _background: TextureRect
+
 var _coins_label: Label
 var _round_label: Label
 var _blind_label: Label
@@ -36,6 +42,9 @@ var _collection_box: VBoxContainer
 var _loadout_box: VBoxContainer
 var _loadout_summary: Label
 var _start_btn: Button
+## The badge beside the "next blind" line. Swapped for the small/big/boss
+## artwork depending on which kind of blind is coming.
+var _blind_badge: TextureRect
 ## The one hover card, shared by every die on this screen.
 var _die_card: Control
 ## The VBox inside the section panel that was built last. A PanelContainer is
@@ -46,23 +55,24 @@ var _section_content: VBoxContainer
 
 
 func _ready() -> void:
+	# The pixel font and the gold buttons come from the shared theme, so
+	# the shop reads as the same game as the arena and the menu.
+	theme = UITheme.build_theme()
 	_build_background()
 	_build_shop()
 
 
+## The shop's floor: a patterned felt, tiled across the whole screen.
 func _build_background() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.06, 0.10, 1)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	_background = UITheme.make_background()
+	add_child(_background)
 
 
 # Rebuild the whole shop. Called on _ready and after every purchase or
 # loadout change, so the displayed numbers are never stale.
 func _build_shop() -> void:
 	for child in get_children():
-		if child is ColorRect:
+		if child == _background:
 			continue
 		child.queue_free()
 
@@ -84,39 +94,49 @@ func _build_shop() -> void:
 	scroll.add_child(vbox)
 
 	# --- Header -------------------------------------------------------------
-	var title := Label.new()
-	title.text = SHOP_TITLE
-	title.add_theme_font_size_override("font_size", 56)
-	title.add_theme_color_override("font_color", GOLD)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(title)
+	# The title sits on a gold plaque rather than floating as loose text,
+	# which is the Balatro trick: the framing IS the decoration.
+	var title_plaque := UITheme.make_title(SHOP_TITLE, 44)
+	vbox.add_child(title_plaque)
 
-	_coins_label = Label.new()
-	_coins_label.add_theme_font_size_override("font_size", 26)
-	_coins_label.add_theme_color_override("font_color", GOLD)
-	_coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_coins_label)
+	# The money gets a coin in front of it, so it reads as coins and not as
+	# a number someone has to interpret.
+	var coins_row := HBoxContainer.new()
+	coins_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	coins_row.add_theme_constant_override("separation", 8)
+	coins_row.add_child(UITheme.make_icon("coin", 28))
+	_coins_label = UITheme.make_label("", 28, UITheme.GOLD, true)
+	coins_row.add_child(_coins_label)
+	vbox.add_child(coins_row)
 
-	_round_label = Label.new()
-	_round_label.add_theme_font_size_override("font_size", 18)
-	_round_label.add_theme_color_override("font_color", DIM)
+	_round_label = UITheme.make_label("", 16, UITheme.DIM)
 	_round_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_round_label)
 
 	# The blind you are about to play, and what its rule does to a
 	# landing. This is the most important line in the shop: the rule is
 	# what decides which dice are worth buying, so the player has to know
-	# what is coming before they spend.
-	_blind_label = Label.new()
-	_blind_label.add_theme_font_size_override("font_size", 18)
-	_blind_label.add_theme_color_override("font_color", Color(1, 0.72, 0.35))
+	# what is coming before they spend. The badge beside it is coloured by
+	# blind KIND — small, big or boss — so you can see at a glance whether
+	# the next thing you're up against is the big one.
+	var _blind_row := HBoxContainer.new()
+	_blind_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_blind_row.add_theme_constant_override("separation", 10)
+	_blind_row.add_child(UITheme.make_label("NEXT BLIND", 15, UITheme.DIM))
+	_blind_badge = UITheme.make_icon("blind_small", 24)
+	_blind_row.add_child(_blind_badge)
+	_blind_label = UITheme.make_label("", 17, UITheme.CREAM, true)
 	_blind_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_blind_label)
+	_blind_row.add_child(_blind_label)
+	vbox.add_child(_blind_row)
 
-	_result_label = Label.new()
-	_result_label.add_theme_font_size_override("font_size", 20)
+	_result_label = UITheme.make_label("", 18, UITheme.CREAM, true)
 	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_result_label)
+
+	# A gold rule under the header, to separate the shop's title block
+	# from its contents.
+	vbox.add_child(UITheme.make_rule())
 
 	# --- Two columns: what's for sale | what you own & bring ---------------
 	var columns := HBoxContainer.new()
@@ -125,7 +145,7 @@ func _build_shop() -> void:
 	vbox.add_child(columns)
 
 	# Column 1 — the catalog.
-	var catalog_panel := _make_section_panel("FOR SALE")
+	var catalog_panel := _make_section_panel("FOR SALE", "blue")
 	columns.add_child(catalog_panel)
 	_catalog_box = VBoxContainer.new()
 	_catalog_box.add_theme_constant_override("separation", 8)
@@ -137,25 +157,23 @@ func _build_shop() -> void:
 	right_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(right_column)
 
-	var collection_panel := _make_section_panel("YOUR DICE")
+	var collection_panel := _make_section_panel("YOUR DICE", "green")
 	right_column.add_child(collection_panel)
 	_collection_box = VBoxContainer.new()
 	_collection_box.add_theme_constant_override("separation", 8)
 	_section_content.add_child(_collection_box)
 
-	var loadout_panel := _make_section_panel("BRING THESE SIX")
+	var loadout_panel := _make_section_panel("BRING THESE SIX", "purple")
 	right_column.add_child(loadout_panel)
 	_loadout_box = VBoxContainer.new()
 	_loadout_box.add_theme_constant_override("separation", 6)
 	_section_content.add_child(_loadout_box)
 
-	_loadout_summary = Label.new()
-	_loadout_summary.add_theme_font_size_override("font_size", 14)
-	_loadout_summary.add_theme_color_override("font_color", DIM)
+	_loadout_summary = UITheme.make_label("", 14, UITheme.DIM)
 	_section_content.add_child(_loadout_summary)
 
 	# --- Footer: upgrades + start button ------------------------------------
-	var upgrades := _make_section_panel("UPGRADES")
+	var upgrades := _make_section_panel("UPGRADES", "gold")
 	vbox.add_child(upgrades)
 	_build_upgrades(upgrades)
 
@@ -166,25 +184,15 @@ func _build_shop() -> void:
 	var start_btn := Button.new()
 	_start_btn = start_btn
 	start_btn.text = "START BLIND %d / %d" % [RunState.blind_number(), RunState.total_blinds()]
-	start_btn.custom_minimum_size = Vector2(320, 56)
-	start_btn.add_theme_font_size_override("font_size", 26)
-	start_btn.add_theme_color_override("font_color", Color.WHITE)
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.2, 0.45, 0.7, 0.9)
-	normal.set_corner_radius_all(10)
-	normal.set_content_margin_all(12)
-	start_btn.add_theme_stylebox_override("normal", normal)
-	var hover := normal.duplicate()
-	hover.bg_color = Color(0.35, 0.6, 0.85, 0.9)
-	start_btn.add_theme_stylebox_override("hover", hover)
+	start_btn.custom_minimum_size = Vector2(360, 60)
+	UITheme.style_button(start_btn, "gold", 22)
 	start_btn.pressed.connect(_on_start_round)
 	start_row.add_child(start_btn)
 
 	var reset_btn := Button.new()
 	reset_btn.text = "RESET PROGRESS"
-	reset_btn.custom_minimum_size = Vector2(180, 56)
-	reset_btn.add_theme_font_size_override("font_size", 14)
-	reset_btn.add_theme_color_override("font_color", DIM)
+	reset_btn.custom_minimum_size = Vector2(180, 44)
+	UITheme.style_button(reset_btn, "dark", 13, UITheme.CREAM)
 	reset_btn.pressed.connect(_on_reset_progress)
 	start_row.add_child(reset_btn)
 
@@ -193,25 +201,25 @@ func _build_shop() -> void:
 
 # --- Section panel helper -----------------------------------------------------
 
-func _make_section_panel(title_text: String) -> PanelContainer:
+func _make_section_panel(title_text: String, kind: String = "blue") -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(COLUMN_WIDTH, 0)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_BG
-	style.set_corner_radius_all(PANEL_CORNER_RADIUS)
-	style.set_content_margin_all(PANEL_PADDING)
-	panel.add_theme_stylebox_override("panel", style)
+	panel.add_theme_stylebox_override("panel", UITheme.panel("dark", PANEL_PADDING))
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	panel.add_child(vbox)
 
-	var title := Label.new()
-	title.text = title_text
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", GOLD)
-	vbox.add_child(title)
+	# The section's COLOUR goes in a header bar rather than tinting the
+	# whole panel. A coloured panel behind the rows would swallow the die
+	# names — those are printed in each die's own accent, and a saturated
+	# accent on a saturated panel is unreadable.
+	var header := PanelContainer.new()
+	header.add_theme_stylebox_override("panel", UITheme.panel(kind, 8))
+	var title := UITheme.make_label(title_text, 18, UITheme.CREAM, true)
+	header.add_child(title)
+	vbox.add_child(header)
 
 	_section_content = vbox
 	return panel
@@ -220,7 +228,9 @@ func _make_section_panel(title_text: String) -> PanelContainer:
 # --- Refresh: redraw every list from RunState ---------------------------------
 
 func _refresh() -> void:
-	_coins_label.text = "Coins: %d" % RunState.coins
+	# The coin is a separate icon next to this label, so the label itself
+	# is just the number — "Coins: 420" under a coin would say it twice.
+	_coins_label.text = str(RunState.coins)
 	_round_label.text = "%s  ·  Blind %d / %d  ·  target %d  ·  %d re-throws" % [
 		RunState.current_level_name(),
 		RunState.blind_number(),
@@ -238,20 +248,25 @@ func _refresh() -> void:
 ## The "what's next" line. Without the blind's rule in front of the player,
 ## buying a die is a coin-flip rather than a decision.
 func _refresh_blind() -> void:
+	# The badge is the blind's KIND, coloured. Every level holds three
+	# blinds in the order Small, Big, Boss, so the blind's index in the
+	# level IS the kind.
+	_blind_badge.texture = UITheme.blind_badge_texture(RunState.blind_index)
+	var blind_colour := UITheme.blind_colour(RunState.blind_index)
 	if RunState.run_complete:
 		_blind_label.text = "TABLE CLEARED — every blind beaten. Start a new run below."
-		_blind_label.add_theme_color_override("font_color", GOLD)
+		_blind_label.add_theme_color_override("font_color", UITheme.GOLD)
 		if _start_btn:
 			_start_btn.text = "START A NEW RUN"
 		return
 	if _start_btn:
 		_start_btn.text = "START BLIND %d / %d" % [RunState.blind_number(), RunState.total_blinds()]
-	_blind_label.text = "NEXT: %s — %s\n%s" % [
+	_blind_label.text = "%s — %s\n%s" % [
 		RunState.current_level_name(),
 		RunState.current_blind_name(),
 		RunState.current_blind_summary(),
 	]
-	_blind_label.add_theme_color_override("font_color", Color(1, 0.72, 0.35))
+	_blind_label.add_theme_color_override("font_color", blind_colour.lightened(0.45))
 
 
 func _refresh_result() -> void:
@@ -259,7 +274,7 @@ func _refresh_result() -> void:
 	# round ends. A brand-new run has nothing to report.
 	if RunState.last_round_target <= 0:
 		_result_label.text = "Your first blind. Good luck."
-		_result_label.add_theme_color_override("font_color", DIM)
+		_result_label.add_theme_color_override("font_color", UITheme.DIM)
 		return
 	var cleared := RunState.last_round_cleared
 	if cleared:
@@ -269,13 +284,13 @@ func _refresh_result() -> void:
 			RunState.last_round_target,
 			RunState.last_round_payout,
 		]
-		_result_label.add_theme_color_override("font_color", GOLD)
+		_result_label.add_theme_color_override("font_color", UITheme.GREEN.lightened(0.25))
 	else:
 		_result_label.text = (
 			"Short by %d on %s — no payout. Same blind: spend what you have and try again."
 			% [RunState.last_round_target - RunState.last_round_score, RunState.last_blind_name]
 		)
-		_result_label.add_theme_color_override("font_color", Color(1, 0.6, 0.3))
+		_result_label.add_theme_color_override("font_color", UITheme.RED.lightened(0.3))
 
 
 func _refresh_catalog() -> void:
@@ -321,7 +336,6 @@ func _make_catalog_row(variant_id: String) -> Control:
 	name_label.add_theme_color_override("font_color", DiceVariants.get_accent(variant_id))
 	row.add_child(name_label)
 	DieCard.attach(name_label, _die_card, variant_id)
-
 	# Show what the die actually does and what it's worth. The EV is the
 	# number the player is really shopping on — a die that can score a 0
 	# isn't worth its face-value average.
@@ -346,15 +360,32 @@ func _make_catalog_row(variant_id: String) -> Control:
 	var cost := RunState.next_cost(variant_id)
 	var buy_btn := Button.new()
 	buy_btn.text = "%d" % cost
-	buy_btn.custom_minimum_size = Vector2(70, 34)
-	buy_btn.add_theme_font_size_override("font_size", 15)
+	buy_btn.custom_minimum_size = Vector2(78, 36)
+	UITheme.style_button(buy_btn, "gold", 15)
 	buy_btn.disabled = RunState.coins < cost
 	buy_btn.tooltip_text = "Buy a %s" % DiceVariants.get_display_name(variant_id)
 	buy_btn.pressed.connect(_on_buy.bind(variant_id))
 	row.add_child(buy_btn)
 	DieCard.attach(buy_btn, _die_card, variant_id)
 
-	return row
+	return _wrap_row(row, variant_id)
+
+
+## Put a row on its own card.
+##
+## Each card is tinted with the die's own accent, so the shop reads as a
+## rack of colourful boosters rather than a spreadsheet. The tint is dark
+## on purpose — the die's name is printed in that same accent, and a
+## saturated accent on a saturated card is unreadable.
+func _wrap_row(row: Control, variant_id: String) -> PanelContainer:
+	var accent: Color = DiceVariants.get_accent(variant_id)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.card(
+		accent.darkened(0.72), accent.darkened(0.35), 6, 6))
+	# ONE child only — a PanelContainer lays every child into the same
+	# rect, so a second child would draw on top of the first.
+	card.add_child(row)
+	return card
 
 
 func _refresh_collection() -> void:
@@ -400,15 +431,15 @@ func _make_collection_row(variant_id: String) -> Control:
 	var spare := RunState.spare_count(variant_id)
 	var add_btn := Button.new()
 	add_btn.text = "BRING"
-	add_btn.custom_minimum_size = Vector2(80, 30)
-	add_btn.add_theme_font_size_override("font_size", 13)
+	add_btn.custom_minimum_size = Vector2(88, 32)
+	UITheme.style_button(add_btn, "green", 13)
 	add_btn.disabled = spare <= 0 or RunState.loadout.size() >= RunState.LOADOUT_SIZE
 	add_btn.tooltip_text = "Add a %s to your loadout" % DiceVariants.get_display_name(variant_id)
 	add_btn.pressed.connect(_on_add_to_loadout.bind(variant_id))
 	row.add_child(add_btn)
 	DieCard.attach(add_btn, _die_card, variant_id)
 
-	return row
+	return _wrap_row(row, variant_id)
 
 
 func _refresh_loadout() -> void:
@@ -432,17 +463,23 @@ func _make_loadout_row(index: int) -> Control:
 	slot_label.text = "Slot %d" % (index + 1)
 	slot_label.custom_minimum_size = Vector2(50, 0)
 	slot_label.add_theme_font_size_override("font_size", 14)
-	slot_label.add_theme_color_override("font_color", DIM)
+	slot_label.add_theme_color_override("font_color", UITheme.DIM)
 	row.add_child(slot_label)
 
 	var variant_id := ""
 	if index < RunState.loadout.size():
 		variant_id = RunState.loadout[index]
 
+	# An empty slot shows the back of a card, the way Balatro shows an
+	# empty slot in your hand. It says "something goes here" at a glance.
+	if variant_id == "":
+		var back := UITheme.make_icon("card_back", 34)
+		row.add_child(back)
+
 	var die_label := Label.new()
 	if variant_id == "":
 		die_label.text = "— empty —"
-		die_label.add_theme_color_override("font_color", DIM)
+		die_label.add_theme_color_override("font_color", UITheme.DIM)
 	else:
 		die_label.text = "%s  (%s)" % [
 			DiceVariants.get_display_name(variant_id),
@@ -460,13 +497,13 @@ func _make_loadout_row(index: int) -> Control:
 
 	var remove_btn := Button.new()
 	remove_btn.text = "REMOVE"
-	remove_btn.custom_minimum_size = Vector2(90, 30)
-	remove_btn.add_theme_font_size_override("font_size", 13)
+	remove_btn.custom_minimum_size = Vector2(96, 32)
+	UITheme.style_button(remove_btn, "red", 13)
 	remove_btn.disabled = variant_id == ""
 	remove_btn.pressed.connect(_on_remove_from_loadout.bind(index))
 	row.add_child(remove_btn)
 
-	return row
+	return _wrap_row(row, variant_id)
 
 
 func _build_upgrades(panel: PanelContainer) -> void:
@@ -487,8 +524,8 @@ func _build_upgrades(panel: PanelContainer) -> void:
 
 	var buy_btn := Button.new()
 	buy_btn.text = "%d" % RunState.REFINED_HANDS_COST
-	buy_btn.custom_minimum_size = Vector2(90, 34)
-	buy_btn.add_theme_font_size_override("font_size", 15)
+	buy_btn.custom_minimum_size = Vector2(96, 36)
+	UITheme.style_button(buy_btn, "gold", 15)
 	buy_btn.disabled = not RunState.can_buy_refined_hands()
 	buy_btn.tooltip_text = "One extra re-throw each round, forever"
 	buy_btn.pressed.connect(_on_buy_refined_hands)

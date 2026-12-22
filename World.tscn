@@ -1,8 +1,17 @@
 [gd_scene format=3 uid="uid://ddj12jio2wvvk"]
 
 [ext_resource type="Script" path="res://world.gd" id="1_world"]
+[ext_resource type="Script" path="res://arena_look.gd" id="2_look"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gsf2p"]
+sky_top_color = Color(0.0156863, 0.0156863, 0.0392157, 1)
+sky_horizon_color = Color(0.054902, 0.054902, 0.101961, 1)
+sky_curve = 0.2
+ground_bottom_color = Color(0.00784314, 0.00784314, 0.0196078, 1)
+ground_horizon_color = Color(0.0352941, 0.0352941, 0.0666667, 1)
+ground_curve = 0.05
+sun_angle_max = 25.0
+sun_curve = 0.15
 
 [sub_resource type="Sky" id="Sky_xnjg1"]
 sky_material = SubResource("ProceduralSkyMaterial_gsf2p")
@@ -10,6 +19,17 @@ sky_material = SubResource("ProceduralSkyMaterial_gsf2p")
 [sub_resource type="Environment" id="Environment_l5p7c"]
 background_mode = 2
 sky = SubResource("Sky_xnjg1")
+ambient_light_source = 2
+ambient_light_color = Color(0.101961, 0.12549, 0.188235, 1)
+ambient_light_energy = 0.4
+tonemap_mode = 3
+tonemap_exposure = 1.05
+tonemap_white = 1.0
+glow_enabled = true
+glow_intensity = 0.4
+glow_bloom = 0.05
+glow_blend_mode = 0
+glow_hdr_threshold = 0.95
 
 [node name="Node3D" type="Node3D" unique_id=839965008]
 script = ExtResource("1_world")
@@ -21,7 +41,15 @@ transform = Transform3D(1, 0, 0, 0, 0.7713821, 0.6363722, 0, -0.6363722, 0.77138
 environment = SubResource("Environment_l5p7c")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1931336360]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 11.6, 0)
+transform = Transform3D(0.707107, -0.65561, 0.26491, 0, 0.374607, 0.927184, -0.707107, -0.65561, 0.26491, 0.7, 11.6, 2)
+light_color = Color(1, 0.86, 0.66, 1)
+light_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.02
+shadow_normal_bias = 0.8
+shadow_blur = 1.4
+directional_shadow_max_distance = 48.0
+light_angular_distance = 1.2
 
 [node name="Floor" type="CSGBox3D" parent="." unique_id=510545530]
 use_collision = true
@@ -41,3 +69,6 @@ size = Vector3(1, 13.900001, 19.2)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 6.9, 0)
 use_collision = true
 size = Vector3(1, 13.2, 21.1)
+
+[node name="ArenaLook" type="Node3D" parent="."]
+script = ExtResource("2_look")

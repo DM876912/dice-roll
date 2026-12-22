@@ -19,6 +19,7 @@ const DIE_SCENE = preload("res://die.tscn")
 const DiceVariants = preload("res://dice_variants.gd")
 const DiceStats = preload("res://dice_stats.gd")
 const DieCard = preload("res://die_card.gd")
+const UITheme = preload("res://ui_theme.gd")
 const SHOP_SCENE := "res://shop.tscn"
 const WIN_FADE_IN := 0.4
 const WIN_FADE_OUT := 4.0
@@ -102,6 +103,8 @@ var _target_label: Label
 var _blind_label: Label
 var _coins_label: Label
 var _retries_label: Label
+## The blind's badge — blue for Small, red for Big, purple for Boss.
+var _blind_badge: TextureRect
 var _win_label: Label
 ## True while the player is dragging a die out of the strip. The round must
 ## not resolve mid-drag.
@@ -186,25 +189,16 @@ func _build_hud() -> void:
 	score_vbox.add_theme_constant_override("separation", 4)
 	score_panel.add_child(score_vbox)
 
-	_total_label = Label.new()
-	_total_label.text = "Score: 0"
-	_total_label.add_theme_font_size_override("font_size", 28)
-	_total_label.add_theme_color_override("font_color", Color.WHITE)
+	_total_label = UITheme.make_label("Score: 0", 28, UITheme.CREAM, true)
 	score_vbox.add_child(_total_label)
 
-	_last_label = Label.new()
-	_last_label.text = "Last roll: —"
-	_last_label.add_theme_font_size_override("font_size", 16)
-	_last_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+	_last_label = UITheme.make_label("Last roll: —", 16, UITheme.DIM)
 	score_vbox.add_child(_last_label)
 
 	# Per-die breakdown — which slot contributed what. Without this the
 	# player can't see why the score is what it is, and can't compare a
 	# die's landing against the ones next to it.
-	_breakdown_label = Label.new()
-	_breakdown_label.text = "Dice: —"
-	_breakdown_label.add_theme_font_size_override("font_size", 14)
-	_breakdown_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+	_breakdown_label = UITheme.make_label("Dice: —", 14, UITheme.DIM)
 	score_vbox.add_child(_breakdown_label)
 
 	# --- Target panel (top-right) --------------------------------------------
@@ -217,35 +211,38 @@ func _build_hud() -> void:
 	target_vbox.add_theme_constant_override("separation", 4)
 	target_panel.add_child(target_vbox)
 
-	_target_label = Label.new()
-	_target_label.text = "Target: %d" % _target
-	_target_label.add_theme_font_size_override("font_size", 28)
-	_target_label.add_theme_color_override("font_color", Color.WHITE)
+	_target_label = UITheme.make_label("Target: %d" % _target, 28, UITheme.CREAM, true)
 	target_vbox.add_child(_target_label)
 
 	# Which blind you are on, and what it does to your dice. Without this
 	# line the player is aiming at a number with no idea why their dice are
 	# scoring strangely — and the blind's rule is the whole reason the
 	# shop and the loadout matter.
-	_blind_label = Label.new()
-	_blind_label.text = ""
-	_blind_label.add_theme_font_size_override("font_size", 16)
-	_blind_label.add_theme_color_override("font_color", Color(1, 0.72, 0.35))
-	_blind_label.custom_minimum_size = Vector2(300, 0)
+	#
+	# The badge is the blind's KIND, coloured: blue for Small, red for Big,
+	# purple for Boss. It is set from the blind's index in the level, which
+	# is the kind — every level holds three blinds in that order.
+	var _blind_row := HBoxContainer.new()
+	_blind_row.add_theme_constant_override("separation", 8)
+	_blind_badge = UITheme.make_icon("blind_small", 24)
+	_blind_row.add_child(_blind_badge)
+	_blind_label = UITheme.make_label("", 15, UITheme.CREAM)
+	_blind_label.custom_minimum_size = Vector2(280, 0)
 	_blind_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	target_vbox.add_child(_blind_label)
+	_blind_row.add_child(_blind_label)
+	target_vbox.add_child(_blind_row)
 
-	_coins_label = Label.new()
-	_coins_label.text = "Coins: 0"
-	_coins_label.add_theme_font_size_override("font_size", 20)
-	_coins_label.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
-	target_vbox.add_child(_coins_label)
+	# The money gets a coin in front of it, so it reads as coins and not as
+	# a number someone has to interpret.
+	var coins_row := HBoxContainer.new()
+	coins_row.add_theme_constant_override("separation", 8)
+	coins_row.add_child(UITheme.make_icon("coin", 24))
+	_coins_label = UITheme.make_label("0", 20, UITheme.GOLD, true)
+	coins_row.add_child(_coins_label)
+	target_vbox.add_child(coins_row)
 
 	# --- Re-throw budget ----------------------------------------------------
-	_retries_label = Label.new()
-	_retries_label.text = "Re-throws left: 0"
-	_retries_label.add_theme_font_size_override("font_size", 16)
-	_retries_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+	_retries_label = UITheme.make_label("Re-throws left: 0", 16, UITheme.DIM)
 	_retries_label.tooltip_text = (
 		"Re-throws are SHARED across all six dice — three for the whole "
 		+ "round, not three each. Every re-throw gives one die a second "
@@ -272,11 +269,7 @@ func _build_hud() -> void:
 		"Right click cancel a throw (refunds the slot)",
 		"Re-throws are shared: 3 for the whole round",
 	]:
-		var lbl := Label.new()
-		lbl.text = line
-		lbl.add_theme_font_size_override("font_size", 14)
-		lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
-		controls_vbox.add_child(lbl)
+		controls_vbox.add_child(UITheme.make_label(line, 14, UITheme.DIM))
 
 	# The round ends by itself. There is no button and no key for it, so the
 	# rule is written out with the rest of the controls. It lives here
@@ -290,11 +283,7 @@ func _build_hud() -> void:
 		"clear the target to win the blind,",
 		"or run out of throws and it fails.",
 	]:
-		var lbl := Label.new()
-		lbl.text = line
-		lbl.add_theme_font_size_override("font_size", 13)
-		lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
-		controls_vbox.add_child(lbl)
+		controls_vbox.add_child(UITheme.make_label(line, 13, Color(1, 1, 1, 0.5)))
 
 	# --- Inventory strip (bottom-center) -------------------------------------
 	# Six slot buttons that spawn arena dice. Filled slots show their slot
@@ -319,10 +308,7 @@ func _build_hud() -> void:
 	inventory_container.add_theme_constant_override("separation", 8)
 	inventory_panel.add_child(inventory_container)
 
-	var inv_style := StyleBoxFlat.new()
-	inv_style.bg_color = Color(0, 0, 0, 0.55)
-	inv_style.set_corner_radius_all(10)
-	inv_style.set_content_margin_all(16)
+	var inv_style := UITheme.panel_faded("dark", 0.88, 16)
 	inventory_panel.add_theme_stylebox_override("panel", inv_style)
 
 	for i in INVENTORY_SIZE:
@@ -352,33 +338,26 @@ func _build_hud() -> void:
 			DiceStats.get_stat_text(variant_id),
 		]
 		slot.add_theme_font_size_override("font_size", 14)
-		slot.add_theme_color_override("font_color", Color.WHITE)
-		slot.add_theme_color_override("font_hover_color", Color.WHITE)
-		slot.add_theme_color_override("font_pressed_color", Color.WHITE)
-		# Filled slot style — tinted with the variant's accent color so the
-		# player can tell at a glance which die is in which slot. Darkened so
-		# the white label stays readable on bright accents (gold, glass).
+		slot.add_theme_color_override("font_color", UITheme.CREAM)
+		slot.add_theme_color_override("font_hover_color", UITheme.CREAM)
+		slot.add_theme_color_override("font_pressed_color", UITheme.CREAM)
+		# Filled slot style — a card tinted with the variant's accent color,
+		# so the player can tell at a glance which die is in which slot. The
+		# tint is dark on purpose: the name is printed on it in a light
+		# colour, and a saturated accent under light text is unreadable.
 		var accent: Color = DiceVariants.get_accent(variant_id)
-		var filled := StyleBoxFlat.new()
-		filled.bg_color = accent.darkened(0.45)
-		filled.set_corner_radius_all(8)
-		filled.set_content_margin_all(8)
+		var filled := UITheme.card(accent.darkened(0.68), accent.darkened(0.3), 6, 8)
 		# Room for the icon, so the name does not sit on top of it.
 		filled.set_content_margin(SIDE_LEFT, 42)
 		slot.add_theme_stylebox_override("normal", filled)
-		var hover := filled.duplicate()
-		hover.bg_color = accent.darkened(0.3)
+		var hover := filled.duplicate() as StyleBoxFlat
+		hover.bg_color = accent.darkened(0.55)
 		slot.add_theme_stylebox_override("hover", hover)
-		var pressed := hover.duplicate()
-		pressed.bg_color = accent.darkened(0.15)
+		var pressed := hover.duplicate() as StyleBoxFlat
+		pressed.bg_color = accent.darkened(0.4)
 		slot.add_theme_stylebox_override("pressed", pressed)
 		# Empty slot style — outline only, transparent fill, hidden number.
-		var empty := StyleBoxFlat.new()
-		empty.bg_color = Color(0, 0, 0, 0)
-		empty.border_color = Color(1, 1, 1, 0.3)
-		empty.set_border_width_all(2)
-		empty.set_corner_radius_all(8)
-		empty.set_content_margin_all(8)
+		var empty := UITheme.card(Color(0, 0, 0, 0.25), Color(1, 1, 1, 0.3), 6, 8)
 		empty.set_content_margin(SIDE_LEFT, 42)
 		slot.add_theme_stylebox_override("disabled", empty)
 		# Hide the disabled state text rather than letting it draw at default alpha.
@@ -389,10 +368,8 @@ func _build_hud() -> void:
 
 		# Stat name under the button — the die's mechanical edge, visible
 		# without hovering.
-		var stat_label := Label.new()
-		stat_label.text = DiceStats.get_stat_name(variant_id)
-		stat_label.add_theme_font_size_override("font_size", 12)
-		stat_label.add_theme_color_override("font_color", accent)
+		var stat_label := UITheme.make_label(DiceStats.get_stat_name(variant_id), 12,
+			accent.lightened(0.2))
 		stat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		# IGNORE so clicks on the label fall through to the button.
 		stat_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -412,10 +389,7 @@ func _build_hud() -> void:
 	win_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(win_container)
 
-	_win_label = Label.new()
-	_win_label.text = "CLEARED!"
-	_win_label.add_theme_font_size_override("font_size", 56)
-	_win_label.add_theme_color_override("font_color", Color(1, 0.85, 0.2))  # warm gold
+	_win_label = UITheme.make_label("CLEARED!", 52, UITheme.GOLD, true)
 	_win_label.modulate.a = 0.0  # hidden until win
 	win_container.add_child(_win_label)
 
@@ -442,10 +416,9 @@ func _create_panel(preset: int, margin: Vector2) -> PanelContainer:
 	# PRESET_BOTTOM_LEFT is unused now (inventory strip took that corner),
 	# but kept here as a defensive default so a stray preset doesn't 0-width.
 
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0, 0, 0, 0.55)
-	style.set_corner_radius_all(10)
-	style.set_content_margin_all(14)
+	# The panels are the pixel-art nine-slices, faded a little so the table
+	# still shows through behind them.
+	var style := UITheme.panel_faded("dark", 0.92, 14)
 	panel.add_theme_stylebox_override("panel", style)
 
 	return panel
@@ -645,7 +618,15 @@ func _update_hud() -> void:
 	_last_label.text = _format_last_roll(_last_faces, _last_roll, _last_notes)
 	_breakdown_label.text = _format_breakdown()
 	_blind_label.text = _format_blind()
-	_coins_label.text = "Coins: %d" % RunState.coins
+	# The badge is the blind's KIND, and the kind is the blind's index in
+	# the level: every level holds three blinds in the order Small, Big,
+	# Boss. The colour then names the kind at a glance.
+	if _blind_badge:
+		_blind_badge.texture = UITheme.blind_badge_texture(RunState.blind_index)
+		_blind_label.add_theme_color_override(
+			"font_color", UITheme.blind_colour(RunState.blind_index).lightened(0.45)
+		)
+	_coins_label.text = str(RunState.coins)
 	_retries_label.text = "Re-throws left: %d" % _retries_left
 
 

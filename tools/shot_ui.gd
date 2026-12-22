@@ -14,6 +14,7 @@ extends Node
 
 const ShopScene := preload("res://shop.tscn")
 const WorldScene := preload("res://World.tscn")
+const MenuScene := preload("res://main_menu.tscn")
 
 const SHOT_DIR := "/tmp/dice_shots"
 
@@ -71,6 +72,15 @@ func _ready() -> void:
 	await _settle()
 	await _shoot("arena_card")
 	world.queue_free()
+	await _settle()
+
+	# --- the main menu, which is the third screen and the easiest to
+	# forget to look at ---
+	var menu = MenuScene.instantiate()
+	get_tree().root.add_child(menu)
+	await _settle()
+	await _shoot("menu")
+	menu.queue_free()
 
 	get_tree().quit(0)
 

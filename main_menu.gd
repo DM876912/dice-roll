@@ -6,6 +6,7 @@ extends Control
 # iterate on while the design is in flux.
 
 const GAME_SCENE := "res://shop.tscn"
+const UITheme = preload("res://ui_theme.gd")
 
 # Size of the custom-art slot placeholder. The real title art will replace
 # this rect — leaving it as a clearly-bordered empty zone for now so it's
@@ -34,19 +35,16 @@ var _options_vbox: VBoxContainer
 
 
 func _ready() -> void:
+	# The pixel font and the gold buttons come from the shared theme.
+	theme = UITheme.build_theme()
 	_build_background()
 	_build_menu()
 
 
-# Solid dark background matching the in-game HUD's color language
-# (translucent near-black panels). Fills the full viewport via FULL_RECT
-# so the menu looks intentional at any window size.
+# The menu's floor: the same patterned felt as the shop, so the two
+# screens read as one game.
 func _build_background() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.06, 0.10, 1)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	# IGNORE so clicks on empty area don't get swallowed by the bg rect.
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := UITheme.make_background()
 	add_child(bg)
 
 
@@ -81,43 +79,36 @@ func _build_menu() -> void:
 	_main_scroll.add_child(_main_vbox)
 
 	# --- Title ---------------------------------------------------------------
-	# Warm gold matches the win-message color in the game — keeps the menu
-	# visually consistent with the rest of the project's palette.
-	var title := Label.new()
-	title.text = "DICE ROLL"
-	title.add_theme_font_size_override("font_size", 64)
-	title.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_main_vbox.add_child(title)
+	# The title sits on a gold plaque rather than floating as loose text.
+	var title_plaque := UITheme.make_title("DICE ROLL", 48)
+	_main_vbox.add_child(title_plaque)
 
 	# --- Subtitle ------------------------------------------------------------
-	var subtitle := Label.new()
-	subtitle.text = "A 3D dice-tossing game"
-	subtitle.add_theme_font_size_override("font_size", 18)
-	subtitle.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	var subtitle := UITheme.make_label("A 3D dice-tossing game", 16, UITheme.DIM)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main_vbox.add_child(subtitle)
 
 	# --- Progress ------------------------------------------------------------
 	# Coins and round number, so the menu shows how far the run has got.
 	# The shop is where you spend them.
-	var progress := Label.new()
-	progress.text = "%s  ·  Blind %d / %d  ·  %d coins" % [
-		RunState.current_level_name(),
-		RunState.blind_number(),
-		RunState.total_blinds(),
-		RunState.coins,
-	]
-	progress.add_theme_font_size_override("font_size", 15)
-	progress.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
-	progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_main_vbox.add_child(progress)
+	var progress_row := HBoxContainer.new()
+	progress_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	progress_row.add_theme_constant_override("separation", 8)
+	progress_row.add_child(UITheme.make_icon("coin", 24))
+	progress_row.add_child(UITheme.make_label(
+		"%s  ·  Blind %d / %d  ·  %d coins" % [
+			RunState.current_level_name(),
+			RunState.blind_number(),
+			RunState.total_blinds(),
+			RunState.coins,
+		], 15, UITheme.GOLD, true))
+	_main_vbox.add_child(progress_row)
+
+	_main_vbox.add_child(UITheme.make_rule())
 
 	# --- Art placeholder -----------------------------------------------------
-	# Where Daniel's custom art will go. Solid border (StyleBoxFlat in Godot 4
-	# doesn't natively support dashed patterns — see _make_art_placeholder for
-	# the workaround plan) + center label so it still reads as a "slot,"
-	# not as a finished UI element.
+	# Where Daniel's custom art will go — a card back in a gold frame, so
+	# the slot reads as a real element rather than an empty box.
 	_main_vbox.add_child(_make_art_placeholder())
 
 	# --- Buttons -------------------------------------------------------------
@@ -125,15 +116,15 @@ func _build_menu() -> void:
 	# slot buttons in-world, so the menu feels like part of the same app.
 	# OPTIONS (secondary) sits between, sub-leading to the options panel.
 	# QUIT is smaller and muted so it doesn't compete.
-	var play_btn := _make_button("PLAY", 220, 52, true)
+	var play_btn := _make_button("PLAY", 240, 56, true)
 	play_btn.pressed.connect(_on_play_pressed)
 	_main_vbox.add_child(play_btn)
 
-	var options_btn := _make_button("OPTIONS", 200, 48, false)
+	var options_btn := _make_button("OPTIONS", 220, 48, false)
 	options_btn.pressed.connect(_show_options)
 	_main_vbox.add_child(options_btn)
 
-	var quit_btn := _make_button("QUIT", 160, 42, false)
+	var quit_btn := _make_button("QUIT", 180, 44, false)
 	quit_btn.pressed.connect(_on_quit_pressed)
 	_main_vbox.add_child(quit_btn)
 
@@ -141,10 +132,7 @@ func _build_menu() -> void:
 	# Subtle reminder that this is a placeholder. Alpha 0.4 keeps it out of
 	# the way but visible — Daniel will see it on every playtest until he
 	# replaces the menu.
-	var footer := Label.new()
-	footer.text = "placeholder menu — art and polish TBD"
-	footer.add_theme_font_size_override("font_size", 12)
-	footer.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	var footer := UITheme.make_label("placeholder menu — art and polish TBD", 12, Color(1, 1, 1, 0.4))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main_vbox.add_child(footer)
 
@@ -161,34 +149,22 @@ func _build_menu() -> void:
 
 
 func _make_art_placeholder() -> Control:
-	var rect := Panel.new()
+	# A card back in a gold frame. It used to be an empty dashed box with
+	# "[ custom art slot ]" in it, which read as an unfinished UI element.
+	#
+	# SHRINK_CENTER, or the gold frame stretches the full width of the
+	# menu: a PanelContainer inside an expanding VBox takes all the space
+	# it is offered, which turned the frame into a gold banner across the
+	# screen.
+	var rect := PanelContainer.new()
 	rect.custom_minimum_size = ART_PLACEHOLDER_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0, 0, 0, 0)  # transparent — just the dashed border
-	# Solid border — Godot 4's StyleBoxFlat doesn't expose a dashed-pattern
-	# API (set_dash_pattern_all is not a real method on it; mistook the
-	# ShapeStyleBox / editor preview quirks for a real feature, my bad).
-	# The transparent bg + "[ custom art slot ]" label inside still reads
-	# as a placeholder zone; bumping alpha to 0.45 compensates visually for
-	# losing the dashed look. If a dashed border is wanted later, two paths:
-	#   (a) override _draw() on a custom Control and stroke the rect manually,
-	#   (b) swap to StyleBoxTexture with a tiny dashed-line PNG.
-	style.border_color = Color(1, 1, 1, 0.45)
-	style.set_border_width_all(2)
-	style.set_corner_radius_all(8)
-	style.set_content_margin_all(8)
-	rect.add_theme_stylebox_override("panel", style)
+	rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rect.add_theme_stylebox_override("panel", UITheme.panel("gold", 10))
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	var label := Label.new()
-	label.text = "[ custom art slot ]"
-	label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 16)
-	label.add_theme_color_override("font_color", Color(1, 1, 1, 0.45))
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rect.add_child(label)
+	var art := UITheme.make_icon("card_back", 110)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.add_child(art)
 	return rect
 
 
@@ -196,34 +172,13 @@ func _make_button(text: String, width: int, height: int, primary: bool) -> Butto
 	var btn := Button.new()
 	btn.custom_minimum_size = Vector2(width, height)
 	btn.text = text
-	btn.add_theme_font_size_override("font_size", 28 if primary else 18)
-	btn.add_theme_color_override("font_color", Color.WHITE)
-
-	# StyleBoxFlat per-state. Primary uses the inventory-slot blue accent;
-	# secondary uses a muted gray so it doesn't visually compete with PLAY.
-	var normal := StyleBoxFlat.new()
-	if primary:
-		normal.bg_color = Color(0.2, 0.45, 0.7, 0.9)
-	else:
-		normal.bg_color = Color(0.18, 0.18, 0.22, 0.85)
-	normal.set_corner_radius_all(10)
-	normal.set_content_margin_all(12)
-	btn.add_theme_stylebox_override("normal", normal)
-
-	var hover := normal.duplicate()
-	if primary:
-		hover.bg_color = Color(0.35, 0.6, 0.85, 0.9)
-	else:
-		hover.bg_color = Color(0.28, 0.28, 0.36, 0.9)
-	btn.add_theme_stylebox_override("hover", hover)
-
-	var pressed := hover.duplicate()
-	if primary:
-		pressed.bg_color = Color(0.55, 0.75, 1.0, 0.9)
-	else:
-		pressed.bg_color = Color(0.38, 0.38, 0.48, 0.9)
-	btn.add_theme_stylebox_override("pressed", pressed)
-
+	# SHRINK_CENTER so the button keeps the width it was given instead of
+	# stretching across the menu.
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	# Primary is gold — the same button the shop's START uses. Secondary is
+	# the dark one, so it doesn't compete with the main action.
+	UITheme.style_button(btn, "gold" if primary else "dark", 26 if primary else 18,
+		UITheme.TEXT_DARK if primary else UITheme.CREAM)
 	return btn
 
 
@@ -262,13 +217,9 @@ func _build_options_panel() -> VBoxContainer:
 	vbox.add_theme_constant_override("separation", 16)
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 
-	# Title — same warm gold as the main menu title for consistency.
-	var title := Label.new()
-	title.text = "OPTIONS"
-	title.add_theme_font_size_override("font_size", 56)
-	title.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(title)
+	# Title — same gold plaque as the main menu title for consistency.
+	var title_plaque := UITheme.make_title("OPTIONS", 40)
+	vbox.add_child(title_plaque)
 
 	# Section panels.
 	vbox.add_child(_build_audio_panel())
@@ -285,10 +236,7 @@ func _build_options_panel() -> VBoxContainer:
 
 	# Footer note — same placeholder-flagging pattern as the main menu.
 	# Removes ambiguity about whether these sliders actually do anything.
-	var footer := Label.new()
-	footer.text = "placeholder — settings not yet wired"
-	footer.add_theme_font_size_override("font_size", 12)
-	footer.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	var footer := UITheme.make_label("placeholder — settings not yet wired", 12, Color(1, 1, 1, 0.4))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(footer)
 
@@ -347,7 +295,7 @@ func _make_scroll_container() -> ScrollContainer:
 # --- Option section panels (visual scaffolding only) -----------------------
 
 func _build_audio_panel() -> PanelContainer:
-	var panel := _make_section_panel("Audio")
+	var panel := _make_section_panel("Audio", "blue")
 	var vbox := panel.get_child(0) as VBoxContainer
 	vbox.add_child(_make_slider_row("Master", 0.0, 1.0, 0.8))
 	vbox.add_child(_make_slider_row("SFX", 0.0, 1.0, 0.8))
@@ -357,7 +305,7 @@ func _build_audio_panel() -> PanelContainer:
 
 
 func _build_graphics_panel() -> PanelContainer:
-	var panel := _make_section_panel("Graphics")
+	var panel := _make_section_panel("Graphics", "green")
 	var vbox := panel.get_child(0) as VBoxContainer
 	var resolutions: Array[String] = [
 		"1280x720",
@@ -376,7 +324,7 @@ func _build_graphics_panel() -> PanelContainer:
 
 
 func _build_controls_panel() -> PanelContainer:
-	var panel := _make_section_panel("Controls")
+	var panel := _make_section_panel("Controls", "purple")
 	var vbox := panel.get_child(0) as VBoxContainer
 	vbox.add_child(_make_slider_row("Mouse Sensitivity", 0.1, 5.0, 1.0))
 	vbox.add_child(_make_toggle_row("Invert Y", false))
@@ -390,7 +338,7 @@ func _build_controls_panel() -> PanelContainer:
 
 
 func _build_gameplay_panel() -> PanelContainer:
-	var panel := _make_section_panel("Gameplay")
+	var panel := _make_section_panel("Gameplay", "gold")
 	var vbox := panel.get_child(0) as VBoxContainer
 	var difficulties: Array[String] = ["Easy", "Normal", "Hard"]
 	vbox.add_child(_make_dropdown_row("Difficulty", difficulties, 1))  # default Normal
@@ -402,24 +350,23 @@ func _build_gameplay_panel() -> PanelContainer:
 
 # Build a styled PanelContainer with a VBoxContainer child ready for rows.
 # Returns the panel — get_child(0) is the vbox for adding rows.
-func _make_section_panel(title_text: String) -> PanelContainer:
+func _make_section_panel(title_text: String, kind: String = "blue") -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(SECTION_PANEL_WIDTH, 0)
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL_BG
-	style.set_corner_radius_all(PANEL_CORNER_RADIUS)
-	style.set_content_margin_all(PANEL_PADDING)
-	panel.add_theme_stylebox_override("panel", style)
+	panel.add_theme_stylebox_override("panel", UITheme.panel("dark", PANEL_PADDING))
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	panel.add_child(vbox)
 
-	var title_label := Label.new()
-	title_label.text = title_text
-	title_label.add_theme_font_size_override("font_size", 20)
-	title_label.add_theme_color_override("font_color", Color(1, 0.85, 0.2))
-	vbox.add_child(title_label)
+	# The section's colour goes in a header bar, the same way the shop's
+	# sections do it — a saturated panel behind the rows would swallow the
+	# labels.
+	var header := PanelContainer.new()
+	header.add_theme_stylebox_override("panel", UITheme.panel(kind, 8))
+	var title_label := UITheme.make_label(title_text, 18, UITheme.CREAM, true)
+	header.add_child(title_label)
+	vbox.add_child(header)
 
 	return panel
 
@@ -429,11 +376,8 @@ func _make_section_panel(title_text: String) -> PanelContainer:
 # settings persistence is wired.
 func _make_slider_row(label_text: String, min_val: float, max_val: float, default_val: float) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = label_text
+	var label := UITheme.make_label(label_text, 14, UITheme.CREAM)
 	label.custom_minimum_size = Vector2(140, 0)
-	label.add_theme_font_size_override("font_size", 14)
-	label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
 	row.add_child(label)
 	var slider := HSlider.new()
 	slider.min_value = min_val
@@ -450,18 +394,17 @@ func _make_toggle_row(label_text: String, default_val: bool) -> CheckBox:
 	box.text = label_text
 	box.button_pressed = default_val
 	box.add_theme_font_size_override("font_size", 14)
-	box.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
+	box.add_theme_color_override("font_color", UITheme.CREAM)
+	box.add_theme_color_override("font_hover_color", UITheme.CREAM)
+	box.add_theme_color_override("font_pressed_color", UITheme.CREAM)
 	return box
 
 
 # Label + OptionButton row. Label is fixed-width so dropdowns align.
 func _make_dropdown_row(label_text: String, options: Array[String], default_index: int) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = label_text
+	var label := UITheme.make_label(label_text, 14, UITheme.CREAM)
 	label.custom_minimum_size = Vector2(140, 0)
-	label.add_theme_font_size_override("font_size", 14)
-	label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
 	row.add_child(label)
 	var dropdown := OptionButton.new()
 	for opt in options:

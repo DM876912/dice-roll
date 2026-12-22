@@ -21,12 +21,9 @@ extends PanelContainer
 
 const DiceStats = preload("res://dice_stats.gd")
 const DiceVariants = preload("res://dice_variants.gd")
+const UITheme = preload("res://ui_theme.gd")
 
 const CARD_WIDTH := 340
-const CARD_BG := Color(0.06, 0.07, 0.10, 0.97)
-const CARD_BORDER := Color(1, 0.85, 0.2, 0.45)
-const DIM := Color(1, 1, 1, 0.62)
-const RULE_TEXT := Color(1, 1, 1, 0.88)
 
 var _title: Label
 var _stat: Label
@@ -43,14 +40,13 @@ func _ready() -> void:
 	z_index = 100
 	custom_minimum_size = Vector2(CARD_WIDTH, 0)
 
-	var style := StyleBoxFlat.new()
-	style.bg_color = CARD_BG
-	style.border_color = CARD_BORDER
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
-	style.set_content_margin_all(12)
-	style.shadow_color = Color(0, 0, 0, 0.6)
-	style.shadow_size = 10
+	# The card is a cream card in a gold frame — the Balatro look. Its
+	# text is therefore DARK, not white: white-on-cream is unreadable.
+	#
+	# No drop shadow: StyleBoxTexture does not carry the shadow properties
+	# that StyleBoxFlat does, and assigning them is a runtime error. The
+	# gold frame does the job of separating the card from the table.
+	var style := UITheme.panel("cream", 12)
 	add_theme_stylebox_override("panel", style)
 
 	var box := VBoxContainer.new()
@@ -79,9 +75,9 @@ func _ready() -> void:
 	head_text.add_theme_constant_override("separation", 0)
 	head.add_child(head_text)
 
-	_title = _make_label(head_text, 19, Color.WHITE)
-	_stat = _make_label(head_text, 13, DIM)
-	_rule = _make_label(box, 14, RULE_TEXT)
+	_title = _make_label(head_text, 19, UITheme.TEXT_DARK)
+	_stat = _make_label(head_text, 13, Color(0.086, 0.078, 0.133, 0.62))
+	_rule = _make_label(box, 14, UITheme.TEXT_DARK)
 	_rule.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rule.custom_minimum_size = Vector2(CARD_WIDTH - 24, 0)
 
@@ -89,10 +85,10 @@ func _ready() -> void:
 	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(rule)
 
-	_context = _make_label(box, 13, DIM)
+	_context = _make_label(box, 13, Color(0.086, 0.078, 0.133, 0.62))
 	_context.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_context.custom_minimum_size = Vector2(CARD_WIDTH - 24, 0)
-	_value = _make_label(box, 13, DIM)
+	_value = _make_label(box, 13, Color(0.086, 0.078, 0.133, 0.62))
 
 
 func _make_label(parent: Control, size: int, color: Color) -> Label:
@@ -100,6 +96,9 @@ func _make_label(parent: Control, size: int, color: Color) -> Label:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
+	var loaded := UITheme.font(false)
+	if loaded:
+		label.add_theme_font_override("font", loaded)
 	parent.add_child(label)
 	return label
 
@@ -123,7 +122,9 @@ func hide_card() -> void:
 func _populate(variant_id: String) -> void:
 	var accent := DiceVariants.get_accent(variant_id)
 	_title.text = DiceVariants.get_display_name(variant_id)
-	_title.add_theme_color_override("font_color", accent)
+	# The name wears the die's accent, but darkened — a saturated accent
+	# on a cream card is unreadable.
+	_title.add_theme_color_override("font_color", accent.darkened(0.35))
 	_stat.text = DiceStats.get_stat_name(variant_id)
 	_rule.text = DiceStats.get_stat_text(variant_id)
 	if _icon:

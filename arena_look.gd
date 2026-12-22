@@ -1,0 +1,495 @@
+extends Node3D
+## The arena's LOOK — a felt poker table sitting in a dark room.
+##
+## Balatro's table is three things: a deep saturated felt, a bright rail
+## framing it, and darkness everywhere else so the cards (here: the dice)
+## read clearly against it. This script builds exactly that.
+##
+##   * a procedurally generated felt texture (no external art, no binary
+##     files): woven fibre over a slow blotchy mottle, a baked radial
+##     vignette so the cloth is brightest in the middle, a painted double
+##     gold border and a scatter of very faint suit motifs;
+##   * a raised gold rail around the cloth;
+##   * a near-black room and near-black walls;
+##   * a warm key light from above/front that casts the dice's shadows,
+##     a cool fill from the other side and a soft overhead lamp that gives
+##     the table its pool of light.
+##
+## EVERYTHING HERE IS VISUAL ONLY. The scene's CSGBox3D "Floor" still owns
+## the collision, so the dice land exactly where they always did. Nothing
+## here adds a body, moves the camera, resizes a wall or touches the dice.
+
+# --------------------------------------------------------------------------
+# Palette
+# --------------------------------------------------------------------------
+# The cloth is a deep teal-green. Green is the one hue that stays clear of
+# both the warm dice (gold, ember, fuse) and the cold ones (glass, drift,
+# harmony), while the near-black obsidian/parity dice keep a readable
+# silhouette against it because the cloth is lighter than they are.
+const FELT_LIT := Color("1c6f5c")      # the pool of light in the middle
+const FELT_MID := Color("12483c")      # the average cloth
+const FELT_SHADOW := Color("0d2f28")   # the cloth in the corners
+const FELT_GOLD := Color("e6bd63")     # the painted border line
+const MOTIF_INK := Color("a8dcc4")     # the faint suit motifs
+const RAIL_GOLD := Color("8a6522")
+const RAIL_BASE := Color("5f4214")
+const WALL_DARK := Color("0c0e1a")
+const BACKDROP_LOW := Color("04050a")  # the top of the room backdrop
+const BACKDROP_HIGH := Color("18203c") # where the backdrop meets the floor
+const KEY_LIGHT := Color(1.0, 0.86, 0.66)
+const FILL_LIGHT := Color(0.42, 0.52, 0.85)
+
+# --------------------------------------------------------------------------
+# Geometry — the room's inner faces are LeftWall x=-7.1, RightWall x=8.5
+# and FrontWall z=-9.6, so the cloth runs wall to wall and the rail sits
+# on top of it.
+# --------------------------------------------------------------------------
+const FELT_X0 := -7.06
+const FELT_X1 := 8.46
+const FELT_Z0 := -9.56
+const FELT_Z1 := 10.50
+const FELT_Y := 0.52          # a hair above the floor's collision top (0.5)
+const RAIL_W := 0.70         # rail width, in world units
+const RAIL_H := 0.20         # rail height above the cloth
+const RAIL_BASE_H := 0.09    # the wider, darker foot of the rail
+const RAIL_CAP_W := 0.42     # the narrower, brighter cap on top of it
+
+# The key light's direction: steeply down, tilted in from the front right so
+# the dice throw their shadows back and to the left where they can be seen.
+# It has to be steep: the side walls are thirteen units tall, and a shallow
+# light would have the right wall throw its shadow across half the cloth.
+const KEY_PITCH_DEG := -68.0
+const KEY_YAW_DEG := 45.0
+
+# The soft lamp hanging over the middle of the table. This is what gives
+# the cloth its round pool of light.
+const LAMP_POS := Vector3(0.7, 5.5, -1.0)
+const LAMP_ENERGY := 1.9
+const LAMP_RANGE := 18.0
+
+# How many suit motifs across the cloth.
+const MOTIF_COLS := 5
+const MOTIF_ROWS := 6
+
+## The cloth texture is expensive to build, so keep it around: leaving the
+## arena and coming back should not pay for it twice.
+static var _felt_cache: ImageTexture = null
+
+
+func _ready() -> void:
+	_build_cloth()
+	_build_rail()
+	_build_backdrop()
+	_build_lights()
+	_style_shell()
+
+
+# --------------------------------------------------------------------------
+# The cloth
+# --------------------------------------------------------------------------
+## The ground under the table is the scene's own floor slab, which is
+## dressed black in _style_shell(). There is no separate ground plane: a
+## big one would catch the key light outside the walls and read as a lit
+## patch beyond the room.
+func _build_cloth() -> void:
+	var felt := MeshInstance3D.new()
+	felt.name = "Felt"
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(FELT_X1 - FELT_X0, FELT_Z1 - FELT_Z0)
+	felt.mesh = plane
+	felt.position = Vector3(
+		(FELT_X0 + FELT_X1) * 0.5, FELT_Y, (FELT_Z0 + FELT_Z1) * 0.5
+	)
+	felt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var mat := StandardMaterial3D.new()
+	if _felt_cache == null:
+		_felt_cache = _make_felt_texture()
+	mat.albedo_texture = _felt_cache
+	mat.roughness = 0.97
+	mat.metallic = 0.0
+	# Cloth has almost no specular. Left at the default the key light
+	# rakes a pale sheen across the far half of the table and washes the
+	# green out.
+	mat.metallic_specular = 0.12
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	felt.material_override = mat
+	add_child(felt)
+
+
+# --------------------------------------------------------------------------
+# The rail: a moulded gold frame around the cloth
+# --------------------------------------------------------------------------
+func _build_rail() -> void:
+	var felt_w := FELT_X1 - FELT_X0
+	var felt_d := FELT_Z1 - FELT_Z0
+	var cx := (FELT_X0 + FELT_X1) * 0.5
+	var cz := (FELT_Z0 + FELT_Z1) * 0.5
+
+	var foot := StandardMaterial3D.new()
+	foot.albedo_color = RAIL_BASE
+	foot.roughness = 0.42
+	foot.metallic = 0.12
+
+	var cap := StandardMaterial3D.new()
+	cap.albedo_color = RAIL_GOLD
+	cap.roughness = 0.40
+	cap.metallic = 0.10
+
+	# side, back, front — the open side is the camera's, but the rail is
+	# drawn there too so the table reads as a table from any angle.
+	_add_rail_box(
+		Vector3(cx - felt_w * 0.5 + RAIL_W * 0.5, FELT_Y, cz),
+		Vector3(RAIL_W, RAIL_BASE_H, felt_d), foot, cap
+	)
+	_add_rail_box(
+		Vector3(cx + felt_w * 0.5 - RAIL_W * 0.5, FELT_Y, cz),
+		Vector3(RAIL_W, RAIL_BASE_H, felt_d), foot, cap
+	)
+	_add_rail_box(
+		Vector3(cx, FELT_Y, cz - felt_d * 0.5 + RAIL_W * 0.5),
+		Vector3(felt_w, RAIL_BASE_H, RAIL_W), foot, cap
+	)
+	_add_rail_box(
+		Vector3(cx, FELT_Y, cz + felt_d * 0.5 - RAIL_W * 0.5),
+		Vector3(felt_w, RAIL_BASE_H, RAIL_W), foot, cap
+	)
+
+
+## A rail section: a wide dark foot with a narrower bright cap on top.
+func _add_rail_box(
+	centre: Vector3, size: Vector3, foot_mat: Material, cap_mat: Material
+) -> void:
+	var base := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	base.mesh = box
+	base.position = Vector3(centre.x, centre.y + RAIL_BASE_H * 0.5, centre.z)
+	base.material_override = foot_mat
+	add_child(base)
+
+	var top := MeshInstance3D.new()
+	var cap := BoxMesh.new()
+	# The cap runs the length of its section and is narrower across it.
+	var along_x: bool = size.x >= size.z
+	cap.size = Vector3(
+		size.x if along_x else RAIL_CAP_W,
+		RAIL_H,
+		RAIL_CAP_W if along_x else size.z
+	)
+	top.mesh = cap
+	top.position = Vector3(
+		centre.x,
+		centre.y + RAIL_BASE_H + (RAIL_H - RAIL_BASE_H) * 0.5,
+		centre.z
+	)
+	top.material_override = cap_mat
+	add_child(top)
+
+
+# --------------------------------------------------------------------------
+# The room behind the table
+# --------------------------------------------------------------------------
+## Three unlit quads just inside the walls, carrying a soft indigo glow
+## that fades out towards the ceiling. Without them the table hangs in a
+## pure black void; with them it sits in a room.
+func _build_backdrop() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = _make_backdrop_texture()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
+	# The back wall, and then the two side walls.
+	_add_backdrop(mat, Vector3(0.0, 6.2, -9.57), Vector2(17.1, 11.4), 0.0)
+	_add_backdrop(mat, Vector3(-7.07, 7.55, 0.2), Vector2(19.2, 13.9), 90.0)
+	_add_backdrop(mat, Vector3(8.47, 6.9, 0.0), Vector2(21.1, 13.2), -90.0)
+
+	# The tops of the walls catch the key light and read as two stray
+	# lines across the dark room. Cap them with unlit black.
+	var cap := StandardMaterial3D.new()
+	cap.albedo_color = Color(0.02, 0.02, 0.035)
+	cap.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_add_wall_cap(cap, Vector3(0.0, 11.94, -10.1), Vector3(17.3, 0.12, 1.3))
+	_add_wall_cap(cap, Vector3(-7.6, 14.54, 0.2), Vector3(1.3, 0.12, 19.4))
+	_add_wall_cap(cap, Vector3(9.0, 13.54, 0.0), Vector3(1.3, 0.12, 21.3))
+
+
+## A dark lid over the top edge of a wall.
+func _add_wall_cap(mat: Material, centre: Vector3, size: Vector3) -> void:
+	var cap := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	cap.mesh = box
+	cap.material_override = mat
+	cap.position = centre
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cap)
+
+
+## A backdrop quad, facing into the room.
+func _add_backdrop(
+	mat: Material, centre: Vector3, size: Vector2, yaw_deg: float
+) -> void:
+	var quad := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = size
+	quad.mesh = mesh
+	quad.material_override = mat
+	quad.position = centre
+	quad.rotation = Vector3(0.0, deg_to_rad(yaw_deg), 0.0)
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(quad)
+
+
+## The backdrop gradient: a dim indigo pool low down that fades to black
+## towards the ceiling and towards the corners of each wall.
+func _make_backdrop_texture() -> ImageTexture:
+	var w := 64
+	var h := 64
+	var data := PackedByteArray()
+	data.resize(w * h * 4)
+	for y in h:
+		for x in w:
+			var u := (float(x) + 0.5) / float(w)
+			# Image row 0 is the top of the picture, and UV v = 0 is the
+			# bottom of the quad, so the two run opposite ways here.
+			var v := 1.0 - (float(y) + 0.5) / float(h)
+			var vertical := pow(clampf(1.0 - v, 0.0, 1.0), 2.4)
+			var horizontal := pow(clampf(1.0 - absf(u * 2.0 - 1.0), 0.0, 1.0), 1.3)
+			var k := vertical * horizontal
+			var col := BACKDROP_LOW.lerp(BACKDROP_HIGH, k)
+			var i := (y * w + x) * 4
+			data[i] = col.r8
+			data[i + 1] = col.g8
+			data[i + 2] = col.b8
+			data[i + 3] = 255
+	var image := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+	return ImageTexture.create_from_image(image)
+
+
+# --------------------------------------------------------------------------
+# Lights
+# --------------------------------------------------------------------------
+func _build_lights() -> void:
+	# The scene's own DirectionalLight3D becomes the warm key light.
+	var key := _find_key_light()
+	if key != null:
+		key.rotation = Vector3(
+			deg_to_rad(KEY_PITCH_DEG), deg_to_rad(KEY_YAW_DEG), 0.0
+		)
+		key.light_color = KEY_LIGHT
+		key.light_energy = 1.25
+		key.shadow_enabled = true
+		key.shadow_bias = 0.02
+		key.shadow_normal_bias = 0.8
+		key.shadow_blur = 1.4
+		key.directional_shadow_max_distance = 48.0
+		key.light_angular_distance = 1.2
+
+	# A cool fill from the opposite corner so the shadow sides are not dead.
+	var fill := DirectionalLight3D.new()
+	fill.name = "FillLight"
+	fill.light_color = FILL_LIGHT
+	fill.light_energy = 0.30
+	fill.shadow_enabled = false
+	fill.rotation = Vector3(deg_to_rad(-60.0), deg_to_rad(-144.0), 0.0)
+	add_child(fill)
+
+	# The lamp over the table — this is what makes the middle of the cloth
+	# brighter than the edges.
+	var lamp := OmniLight3D.new()
+	lamp.name = "TableLamp"
+	lamp.position = LAMP_POS
+	lamp.light_color = Color(1.0, 0.9, 0.74)
+	lamp.light_energy = LAMP_ENERGY
+	lamp.omni_range = LAMP_RANGE
+	lamp.omni_attenuation = 1.0
+	lamp.shadow_enabled = false
+	add_child(lamp)
+
+
+func _find_key_light() -> DirectionalLight3D:
+	var parent := get_parent()
+	if parent == null:
+		return null
+	for child in parent.get_children():
+		if child is DirectionalLight3D:
+			return child
+	return null
+
+
+# --------------------------------------------------------------------------
+# The walls and the floor slab go nearly black
+# --------------------------------------------------------------------------
+func _style_shell() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = WALL_DARK
+	mat.roughness = 0.92
+	mat.metallic = 0.0
+	for node_name in ["Floor", "FrontWall", "LeftWall", "RightWall"]:
+		var node := parent.get_node_or_null(NodePath(node_name))
+		if node == null:
+			continue
+		# The walls are thirteen units tall. If they cast shadows they
+		# throw one right across the cloth, so the scenery is lit but does
+		# not block the light. A CSG shape draws through an internal
+		# MeshInstance3D, which is hidden from get_children() unless
+		# internal children are asked for, so do both.
+		if node is GeometryInstance3D:
+			var geo := node as GeometryInstance3D
+			geo.material_override = mat
+			geo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for child in node.get_children(true):
+			if child is MeshInstance3D:
+				var mesh := child as MeshInstance3D
+				mesh.material_override = mat
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+# --------------------------------------------------------------------------
+# The cloth texture
+# --------------------------------------------------------------------------
+## Builds the felt texture from scratch: fibre noise over a slow mottle, a
+## cross-hatched weave, a radial vignette baked in, a painted double gold
+## border and a scatter of faint suit motifs.
+func _make_felt_texture() -> ImageTexture:
+	var w := 256
+	# Match the cloth's proportions so the weave is not stretched.
+	var h := int(round(float(w) * (FELT_Z1 - FELT_Z0) / (FELT_X1 - FELT_X0)))
+	var felt_w := FELT_X1 - FELT_X0
+	var felt_d := FELT_Z1 - FELT_Z0
+
+	var fibre := FastNoiseLite.new()
+	fibre.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	fibre.seed = 1337
+	fibre.frequency = 0.5
+	fibre.fractal_type = FastNoiseLite.FRACTAL_FBM
+	fibre.fractal_octaves = 2
+
+	var blotch := FastNoiseLite.new()
+	blotch.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	blotch.seed = 977
+	blotch.frequency = 0.035
+	blotch.fractal_type = FastNoiseLite.FRACTAL_FBM
+	blotch.fractal_octaves = 2
+
+	# The weave: a three-texel cross-hatch, precomputed.
+	var weave := PackedFloat32Array()
+	weave.resize(maxi(w, h))
+	for x in maxi(w, h):
+		weave[x] = 0.5 + 0.5 * cos(TAU * float(x) / 3.0)
+
+	var data := PackedByteArray()
+	data.resize(w * h * 4)
+
+	for y in h:
+		for x in w:
+			var u := (float(x) + 0.5) / float(w)
+			var v := (float(y) + 0.5) / float(h)
+
+			# The vignette, baked into the cloth so the middle is the
+			# brightest thing on screen even before the lamp is added.
+			# u runs along +x and v along +z on a PlaneMesh, so the
+			# centre of the pool sits a little forward of the middle.
+			var dx := (u - 0.5) * felt_w - 0.7
+			var dz := (v - 0.5) * felt_d + 1.47
+			var r := sqrt(dx * dx + dz * dz) / 9.5
+			var vig := 1.0 - 0.38 * smoothstep(0.25, 1.35, r)
+
+			# The cloth itself: fine fibre over a slow mottle, plus the
+			# cross-hatch of the weave.
+			var grain := fibre.get_noise_2d(float(x), float(y))
+			var mottle := blotch.get_noise_2d(float(x), float(y))
+			var cross := (weave[x] - 0.5) * 0.5 + (weave[y] - 0.5) * 0.5
+			var bright := 1.0 + 0.075 * grain + 0.045 * mottle + 0.07 * cross
+
+			var col := FELT_MID.lerp(
+				FELT_LIT, clampf((vig - 0.5) / 0.5, 0.0, 1.0)
+			)
+			col = col.lerp(FELT_SHADOW, 1.0 - vig)
+			col *= bright
+
+			# The painted border: two thin gold lines just inside the rail,
+			# with a groove between them.
+			var edge: int = mini(mini(x, w - 1 - x), mini(y, h - 1 - y))
+			if edge >= 16 and edge <= 19:
+				col = col.lerp(FELT_GOLD, 0.80)
+			elif edge >= 24 and edge <= 25:
+				col = col.lerp(FELT_GOLD, 0.55)
+			elif edge >= 20 and edge <= 23:
+				col *= 0.66
+			elif edge == 15:
+				col *= 0.80
+
+			# Faint suit motifs, like the pattern printed on a real cloth.
+			var cell_x := int(floor(u * MOTIF_COLS))
+			var cell_y := int(floor(v * MOTIF_ROWS))
+			var gx := (u * MOTIF_COLS - float(cell_x)) * 4.0
+			var gy := -(v * MOTIF_ROWS - float(cell_y)) * 4.0
+			if absf(gx) < 1.15 and absf(gy) < 1.15:
+				var index := cell_x + cell_y * MOTIF_COLS
+				if _suit_hit(index, gx, gy):
+					col = col.lerp(MOTIF_INK, 0.075)
+
+			var i := (y * w + x) * 4
+			data[i] = col.r8
+			data[i + 1] = col.g8
+			data[i + 2] = col.b8
+			data[i + 3] = 255
+
+	var image := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+	return ImageTexture.create_from_image(image)
+
+
+## Is the point (x, y) inside the suit for this cell? y points up.
+func _suit_hit(index: int, x: float, y: float) -> bool:
+	match index % 4:
+		0:
+			return _hit_heart(x, y)
+		1:
+			return _hit_spade(x, y)
+		2:
+			return _hit_club(x, y)
+		_:
+			return _hit_diamond(x, y)
+
+
+## The heart: (x²+y²-1)³ - x²y³ = 0, point down.
+func _hit_heart(x: float, y: float) -> bool:
+	var a := x * x + y * y - 1.0
+	return a * a * a - x * x * y * y * y <= 0.0
+
+
+## The spade: a heart flipped over, with a stem.
+func _hit_spade(x: float, y: float) -> bool:
+	if _hit_heart(x, -y):
+		return true
+	if y <= -0.55 and y >= -1.15:
+		var t := (-0.55 - y) / 0.6
+		if absf(x) <= 0.20 + 0.14 * t:
+			return true
+	return false
+
+
+## The club: three lobes and a stem.
+func _hit_club(x: float, y: float) -> bool:
+	var r := 0.42
+	if x * x + (y - 0.38) * (y - 0.38) <= r * r:
+		return true
+	if (x + 0.42) * (x + 0.42) + (y + 0.16) * (y + 0.16) <= r * r:
+		return true
+	if (x - 0.42) * (x - 0.42) + (y + 0.16) * (y + 0.16) <= r * r:
+		return true
+	if y <= -0.20 and y >= -1.00:
+		var t := (-0.20 - y) / 0.80
+		if absf(x) <= 0.26 - 0.16 * t:
+			return true
+	return false
+
+
+## The diamond.
+func _hit_diamond(x: float, y: float) -> bool:
+	return absf(x) * 1.15 + absf(y) <= 1.0
