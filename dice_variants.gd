@@ -239,6 +239,29 @@ const SPECS := {
 # instances — no point rebuilding noise textures every time a die spawns.
 static var _cache: Dictionary = {}
 
+# Cache for the pixel-art icons, for the same reason: the shop rebuilds its
+# rows on every refresh, and reloading eighteen textures each time is waste.
+static var _icon_cache: Dictionary = {}
+
+
+## The pixel-art icon for a variant, from art/dice/.
+##
+## The icons are generated from THIS file's colour data by
+## tools/make_die_art.py, so an icon can never disagree with the die it
+## stands for. Returns null if the artwork is missing, so a missing file
+## leaves a gap in the UI rather than crashing the game.
+static func get_icon(variant_id: String) -> Texture2D:
+	var id := variant_id
+	if not SPECS.has(id):
+		id = "bone"
+	if not _icon_cache.has(id):
+		var path := "res://art/dice/%s.png" % id
+		if ResourceLoader.exists(path):
+			_icon_cache[id] = load(path)
+		else:
+			_icon_cache[id] = null
+	return _icon_cache[id]
+
 
 ## Look up a variant definition by id. Unknown ids fall back to "bone"
 ## rather than erroring, so a typo in the inspector can't break the game.

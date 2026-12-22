@@ -33,6 +33,7 @@ var _stat: Label
 var _rule: Label
 var _context: Label
 var _value: Label
+var _icon: TextureRect
 
 
 func _ready() -> void:
@@ -57,8 +58,29 @@ func _ready() -> void:
 	box.add_theme_constant_override("separation", 4)
 	add_child(box)
 
-	_title = _make_label(box, 19, Color.WHITE)
-	_stat = _make_label(box, 13, DIM)
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_theme_constant_override("separation", 10)
+	box.add_child(head)
+
+	# The die's own icon, so the card shows the thing it is describing.
+	var icon := TextureRect.new()
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.custom_minimum_size = Vector2(36, 36)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	# Pixel art must not be blurred.
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	head.add_child(icon)
+	_icon = icon
+
+	var head_text := VBoxContainer.new()
+	head_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head_text.add_theme_constant_override("separation", 0)
+	head.add_child(head_text)
+
+	_title = _make_label(head_text, 19, Color.WHITE)
+	_stat = _make_label(head_text, 13, DIM)
 	_rule = _make_label(box, 14, RULE_TEXT)
 	_rule.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rule.custom_minimum_size = Vector2(CARD_WIDTH - 24, 0)
@@ -104,6 +126,8 @@ func _populate(variant_id: String) -> void:
 	_title.add_theme_color_override("font_color", accent)
 	_stat.text = DiceStats.get_stat_name(variant_id)
 	_rule.text = DiceStats.get_stat_text(variant_id)
+	if _icon:
+		_icon.texture = DiceVariants.get_icon(variant_id)
 
 	var context := RunState.round_context(variant_id)
 	var counts: Dictionary = context.get("loadout_counts", {})

@@ -286,13 +286,37 @@ func _refresh_catalog() -> void:
 		_catalog_box.add_child(_make_catalog_row(variant_id))
 
 
+## A die's pixel-art icon for a row.
+##
+## Returns null if the artwork is missing, so a missing file leaves a gap in
+## the row rather than breaking it. The icon takes mouse events so hovering
+## it opens the same card as hovering the name.
+func _die_icon(variant_id: String, size_px: int = 32) -> TextureRect:
+	var texture := DiceVariants.get_icon(variant_id)
+	if texture == null:
+		return null
+	var rect := TextureRect.new()
+	rect.texture = texture
+	rect.custom_minimum_size = Vector2(size_px, size_px)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	# Pixel art must not be blurred.
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	DieCard.attach(rect, _die_card, variant_id)
+	return rect
+
+
 func _make_catalog_row(variant_id: String) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 
+	var icon := _die_icon(variant_id)
+	if icon:
+		row.add_child(icon)
+
 	var name_label := Label.new()
 	name_label.text = DiceVariants.get_display_name(variant_id)
-	name_label.custom_minimum_size = Vector2(90, 0)
+	name_label.custom_minimum_size = Vector2(78, 0)
 	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.add_theme_color_override("font_color", DiceVariants.get_accent(variant_id))
 	row.add_child(name_label)
@@ -312,7 +336,7 @@ func _make_catalog_row(variant_id: String) -> Control:
 		detail_text = "%s  ·  %s" % [stat_name, detail_text]
 	var detail := Label.new()
 	detail.text = detail_text
-	detail.custom_minimum_size = Vector2(170, 0)
+	detail.custom_minimum_size = Vector2(150, 0)
 	detail.add_theme_font_size_override("font_size", 13)
 	detail.add_theme_color_override("font_color", DIM)
 	detail.tooltip_text = DiceStats.get_stat_text(variant_id)
@@ -359,11 +383,15 @@ func _make_collection_row(variant_id: String) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 
+	var icon := _die_icon(variant_id)
+	if icon:
+		row.add_child(icon)
+
 	var name_label := Label.new()
 	name_label.text = "%s  ×%d" % [
 		DiceVariants.get_display_name(variant_id), count
 	]
-	name_label.custom_minimum_size = Vector2(140, 0)
+	name_label.custom_minimum_size = Vector2(130, 0)
 	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.add_theme_color_override("font_color", DiceVariants.get_accent(variant_id))
 	row.add_child(name_label)
@@ -402,7 +430,7 @@ func _make_loadout_row(index: int) -> Control:
 
 	var slot_label := Label.new()
 	slot_label.text = "Slot %d" % (index + 1)
-	slot_label.custom_minimum_size = Vector2(60, 0)
+	slot_label.custom_minimum_size = Vector2(50, 0)
 	slot_label.add_theme_font_size_override("font_size", 14)
 	slot_label.add_theme_color_override("font_color", DIM)
 	row.add_child(slot_label)
@@ -421,11 +449,14 @@ func _make_loadout_row(index: int) -> Control:
 			DiceStats.get_stat_name(variant_id),
 		]
 		die_label.add_theme_color_override("font_color", DiceVariants.get_accent(variant_id))
-	die_label.custom_minimum_size = Vector2(200, 0)
+	die_label.custom_minimum_size = Vector2(168, 0)
 	die_label.add_theme_font_size_override("font_size", 16)
 	row.add_child(die_label)
 	if variant_id != "":
 		DieCard.attach(die_label, _die_card, variant_id)
+		var icon := _die_icon(variant_id)
+		if icon:
+			row.move_child(icon, 1)
 
 	var remove_btn := Button.new()
 	remove_btn.text = "REMOVE"

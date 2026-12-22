@@ -278,40 +278,23 @@ func _build_hud() -> void:
 		lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 		controls_vbox.add_child(lbl)
 
-	# --- End round button (bottom-right) ------------------------------------
-	# The round doesn't end on its own — the player decides when they've
-	# thrown enough. This is the main action of the round, so it gets a
-	# button rather than a keybinding buried in the legend.
-	var end_panel := PanelContainer.new()
-	end_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	end_panel.anchor_left = 1.0
-	end_panel.anchor_right = 1.0
-	end_panel.offset_left = -260.0
-	end_panel.offset_right = -16.0
-	end_panel.offset_top = -128.0
-	end_panel.offset_bottom = -16.0
-	var end_style := StyleBoxFlat.new()
-	end_style.bg_color = Color(0, 0, 0, 0.55)
-	end_style.set_corner_radius_all(10)
-	end_style.set_content_margin_all(14)
-	end_panel.add_theme_stylebox_override("panel", end_style)
-	hud_layer.add_child(end_panel)
-
-	var end_vbox := VBoxContainer.new()
-	end_vbox.add_theme_constant_override("separation", 6)
-	end_panel.add_child(end_vbox)
-
-	# There is no button here any more. The round ends the moment the target
-	# is reached, or the moment there is nothing left that could change the
-	# score — the same shape as Balatro. A button to end it early was also a
-	# way to farm a payout, so its removal fixes two things at once.
-	var note := Label.new()
-	note.text = "THE ROUND ENDS BY ITSELF\nClear the target to win the blind.\nRun out of throws and it fails."
-	note.add_theme_font_size_override("font_size", 13)
-	note.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size = Vector2(232, 0)
-	end_vbox.add_child(note)
+	# The round ends by itself. There is no button and no key for it, so the
+	# rule is written out with the rest of the controls. It lives here
+	# rather than in its own panel because the inventory strip owns the
+	# bottom of the screen and the two used to overlap.
+	var sep := HSeparator.new()
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls_vbox.add_child(sep)
+	for line in [
+		"The round ends by itself:",
+		"clear the target to win the blind,",
+		"or run out of throws and it fails.",
+	]:
+		var lbl := Label.new()
+		lbl.text = line
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+		controls_vbox.add_child(lbl)
 
 	# --- Inventory strip (bottom-center) -------------------------------------
 	# Six slot buttons that spawn arena dice. Filled slots show their slot
@@ -326,8 +309,8 @@ func _build_hud() -> void:
 	# Height fits a 60px slot button + the stat label beneath it, plus the
 	# panel's own 16px content margins.
 	# Anchored on the horizontal center so the strip stays centered at any window size.
-	inventory_panel.offset_left = -336.0
-	inventory_panel.offset_right = 336.0
+	inventory_panel.offset_left = -408.0
+	inventory_panel.offset_right = 408.0
 	inventory_panel.offset_top = -128.0
 	inventory_panel.offset_bottom = -16.0
 	hud_layer.add_child(inventory_panel)
@@ -353,8 +336,16 @@ func _build_hud() -> void:
 
 		var slot := Button.new()
 		var variant_id := _variant_id_for_slot(i)
-		slot.custom_minimum_size = Vector2(100, 60)
+		slot.custom_minimum_size = Vector2(124, 60)
 		slot.text = _variant_name_for_slot(i)
+		# The die's own icon, drawn beside its name. The button's own icon
+		# property is used rather than a child control, because a child that
+		# takes mouse events would swallow the click that starts the drag.
+		slot.icon = DiceVariants.get_icon(variant_id)
+		slot.expand_icon = false
+		slot.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		# Pixel art must not be blurred.
+		slot.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		slot.tooltip_text = "%s — %s: %s" % [
 			DiceVariants.get_display_name(variant_id),
 			DiceStats.get_stat_name(variant_id),
@@ -372,6 +363,8 @@ func _build_hud() -> void:
 		filled.bg_color = accent.darkened(0.45)
 		filled.set_corner_radius_all(8)
 		filled.set_content_margin_all(8)
+		# Room for the icon, so the name does not sit on top of it.
+		filled.set_content_margin(SIDE_LEFT, 42)
 		slot.add_theme_stylebox_override("normal", filled)
 		var hover := filled.duplicate()
 		hover.bg_color = accent.darkened(0.3)
@@ -386,6 +379,7 @@ func _build_hud() -> void:
 		empty.set_border_width_all(2)
 		empty.set_corner_radius_all(8)
 		empty.set_content_margin_all(8)
+		empty.set_content_margin(SIDE_LEFT, 42)
 		slot.add_theme_stylebox_override("disabled", empty)
 		# Hide the disabled state text rather than letting it draw at default alpha.
 		slot.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0))
@@ -557,9 +551,12 @@ func _update_slot_ui(slot_index: int) -> void:
 	if _inventory_available[slot_index]:
 		slot.disabled = false
 		slot.text = _variant_name_for_slot(slot_index)
+		slot.icon = DiceVariants.get_icon(_variant_id_for_slot(slot_index))
 	else:
 		slot.disabled = true
 		slot.text = ""
+		# A spent slot shows nothing at all — not a ghost of the die.
+		slot.icon = null
 	# Dim the stat label to match the spent slot, so the strip reads as
 	# "this one is gone" at a glance.
 	if slot_index < _inventory_stat_labels.size():
