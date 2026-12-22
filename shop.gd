@@ -14,6 +14,7 @@ extends Control
 const DiceShop = preload("res://dice_shop.gd")
 const DiceStats = preload("res://dice_stats.gd")
 const DiceVariants = preload("res://dice_variants.gd")
+const DieCard = preload("res://die_card.gd")
 
 const GAME_SCENE := "res://World.tscn"
 const SHOP_TITLE := "SHOP"
@@ -35,6 +36,13 @@ var _collection_box: VBoxContainer
 var _loadout_box: VBoxContainer
 var _loadout_summary: Label
 var _start_btn: Button
+## The one hover card, shared by every die on this screen.
+var _die_card: Control
+## The VBox inside the section panel that was built last. A PanelContainer is
+## a Container, so it lays every child out into the SAME rect — adding a
+## second child to it draws the two on top of each other. Content therefore
+## goes into the panel's own VBox, not into the panel.
+var _section_content: VBoxContainer
 
 
 func _ready() -> void:
@@ -63,6 +71,11 @@ func _build_shop() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
+
+	# One hover card, shared by every die on this screen. It is populated
+	# on hover, so it always describes the die as it is right now.
+	_die_card = DieCard.new()
+	add_child(_die_card)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 16)
@@ -116,7 +129,7 @@ func _build_shop() -> void:
 	columns.add_child(catalog_panel)
 	_catalog_box = VBoxContainer.new()
 	_catalog_box.add_theme_constant_override("separation", 8)
-	catalog_panel.add_child(_catalog_box)
+	_section_content.add_child(_catalog_box)
 
 	# Column 2 — collection + loadout.
 	var right_column := VBoxContainer.new()
@@ -128,18 +141,18 @@ func _build_shop() -> void:
 	right_column.add_child(collection_panel)
 	_collection_box = VBoxContainer.new()
 	_collection_box.add_theme_constant_override("separation", 8)
-	collection_panel.add_child(_collection_box)
+	_section_content.add_child(_collection_box)
 
 	var loadout_panel := _make_section_panel("BRING THESE SIX")
 	right_column.add_child(loadout_panel)
 	_loadout_box = VBoxContainer.new()
 	_loadout_box.add_theme_constant_override("separation", 6)
-	loadout_panel.add_child(_loadout_box)
+	_section_content.add_child(_loadout_box)
 
 	_loadout_summary = Label.new()
 	_loadout_summary.add_theme_font_size_override("font_size", 14)
 	_loadout_summary.add_theme_color_override("font_color", DIM)
-	loadout_panel.add_child(_loadout_summary)
+	_section_content.add_child(_loadout_summary)
 
 	# --- Footer: upgrades + start button ------------------------------------
 	var upgrades := _make_section_panel("UPGRADES")
@@ -200,6 +213,7 @@ func _make_section_panel(title_text: String) -> PanelContainer:
 	title.add_theme_color_override("font_color", GOLD)
 	vbox.add_child(title)
 
+	_section_content = vbox
 	return panel
 
 
@@ -279,20 +293,28 @@ func _make_catalog_row(variant_id: String) -> Control:
 	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.add_theme_color_override("font_color", DiceVariants.get_accent(variant_id))
 	row.add_child(name_label)
+	DieCard.attach(name_label, _die_card, variant_id)
 
 	# Show what the die actually does and what it's worth. The EV is the
 	# number the player is really shopping on — a die that can score a 0
 	# isn't worth its face-value average.
+	#
+	# The build dice are named after their own ability (a Quorum die is a
+	# "Quorum"), so repeating the name twice is just noise — the hover card
+	# has the full rule.
+	var display_name := DiceVariants.get_display_name(variant_id)
+	var stat_name := DiceStats.get_stat_name(variant_id)
+	var detail_text := "avg %.1f" % DiceStats.expected_value(variant_id)
+	if stat_name.to_lower() != display_name.to_lower():
+		detail_text = "%s  ·  %s" % [stat_name, detail_text]
 	var detail := Label.new()
-	detail.text = "%s  ·  avg %.1f" % [
-		DiceStats.get_stat_name(variant_id),
-		DiceStats.expected_value(variant_id),
-	]
-	detail.custom_minimum_size = Vector2(150, 0)
+	detail.text = detail_text
+	detail.custom_minimum_size = Vector2(170, 0)
 	detail.add_theme_font_size_override("font_size", 13)
 	detail.add_theme_color_override("font_color", DIM)
 	detail.tooltip_text = DiceStats.get_stat_text(variant_id)
 	row.add_child(detail)
+	DieCard.attach(detail, _die_card, variant_id)
 
 	var cost := RunState.next_cost(variant_id)
 	var buy_btn := Button.new()
@@ -303,6 +325,7 @@ func _make_catalog_row(variant_id: String) -> Control:
 	buy_btn.tooltip_text = "Buy a %s" % DiceVariants.get_display_name(variant_id)
 	buy_btn.pressed.connect(_on_buy.bind(variant_id))
 	row.add_child(buy_btn)
+	DieCard.attach(buy_btn, _die_card, variant_id)
 
 	return row
 
@@ -341,6 +364,7 @@ func _make_collection_row(variant_id: String) -> Control:
 	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.add_theme_color_override("font_color", DiceVariants.get_accent(variant_id))
 	row.add_child(name_label)
+	DieCard.attach(name_label, _die_card, variant_id)
 
 	var spare := RunState.spare_count(variant_id)
 	var add_btn := Button.new()
@@ -351,6 +375,7 @@ func _make_collection_row(variant_id: String) -> Control:
 	add_btn.tooltip_text = "Add a %s to your loadout" % DiceVariants.get_display_name(variant_id)
 	add_btn.pressed.connect(_on_add_to_loadout.bind(variant_id))
 	row.add_child(add_btn)
+	DieCard.attach(add_btn, _die_card, variant_id)
 
 	return row
 
@@ -396,6 +421,8 @@ func _make_loadout_row(index: int) -> Control:
 	die_label.custom_minimum_size = Vector2(200, 0)
 	die_label.add_theme_font_size_override("font_size", 16)
 	row.add_child(die_label)
+	if variant_id != "":
+		DieCard.attach(die_label, _die_card, variant_id)
 
 	var remove_btn := Button.new()
 	remove_btn.text = "REMOVE"

@@ -354,8 +354,8 @@ func _test_new_dice() -> void:
 		["harmony", "harmony", "harmony", "harmony", "classic", "classic"],
 		{"harmony": 4, "classic": 2}, "harmony", 6, {}
 	)
-	_check_eq("harmony pays for its siblings", DiceStats.evaluate("harmony", 4, harmony_three)["score"], 6)
-	_check_eq("harmony is capped", DiceStats.evaluate("harmony", 4, harmony_four)["score"], 7)
+	_check_eq("harmony pays for its siblings", _landing("harmony", 4, harmony_three), 6)
+	_check_eq("harmony is capped", _landing("harmony", 4, harmony_four), 7)
 
 	# Twin pays at exactly two, and at nothing at three.
 	var twin_two := _ctx(
@@ -366,8 +366,8 @@ func _test_new_dice() -> void:
 		["twin", "twin", "twin", "classic", "classic", "classic"],
 		{"twin": 3, "classic": 3}, "twin", 6, {}
 	)
-	_check_eq("twin pays for exactly two", DiceStats.evaluate("twin", 4, twin_two)["score"], 8)
-	_check_eq("twin pays nothing for three", DiceStats.evaluate("twin", 4, twin_three)["score"], 4)
+	_check_eq("twin pays for exactly two", _landing("twin", 4, twin_two), 8)
+	_check_eq("twin pays nothing for three", _landing("twin", 4, twin_three), 4)
 
 	# Quorum pays for variety — and is capped, or six kinds would be broken.
 	var quorum_ctx := _ctx(
@@ -375,7 +375,7 @@ func _test_new_dice() -> void:
 		{"quorum": 1, "bone": 1, "gold": 1, "crimson": 1, "glass": 1, "ember": 1},
 		"quorum", 6, {}
 	)
-	_check_eq("quorum is capped", DiceStats.evaluate("quorum", 4, quorum_ctx)["score"], 7)
+	_check_eq("quorum is capped", _landing("quorum", 4, quorum_ctx), 7)
 
 	# Solo pays when it stands alone.
 	var solo_ctx := _ctx(
@@ -383,7 +383,7 @@ func _test_new_dice() -> void:
 		{"solo": 1, "bone": 1, "gold": 1, "crimson": 1, "glass": 1, "ember": 1},
 		"solo", 6, {}
 	)
-	_check_eq("solo pays for standing alone", DiceStats.evaluate("solo", 4, solo_ctx)["score"], 7)
+	_check_eq("solo pays for standing alone", _landing("solo", 4, solo_ctx), 7)
 
 	# Drift pays for the dice you left behind — capped, or buying more dice
 	# would make every die better and the shop would print money.
@@ -391,7 +391,14 @@ func _test_new_dice() -> void:
 		["drift", "classic", "classic", "classic", "classic", "classic"],
 		{"drift": 1, "classic": 5}, "drift", 12, {}
 	)
-	_check_eq("drift is capped", DiceStats.evaluate("drift", 4, drift_ctx)["score"], 7)
+	_check_eq("drift is capped", _landing("drift", 4, drift_ctx), 7)
+
+	# The loadout bonus belongs to the LANDING, not to a face. An explosion
+	# chain must not pay it three times over.
+	_check_eq("the loadout bonus is not a per-face bonus",
+		DiceStats.evaluate("harmony", 4, harmony_three)["score"], 4)
+	_check_eq("the loadout bonus is paid once per landing",
+		DiceStats.landing_bonus("harmony", 4, harmony_three), 2)
 
 	# Unbroken ignores the blind's cap; a normal die does not.
 	var cap_rules := {"value_cap": 9}
@@ -410,8 +417,8 @@ func _test_new_dice() -> void:
 		["classic", "classic", "classic", "classic", "classic", "classic"],
 		{"classic": 6}, "classic", 6, floor_rules
 	)
-	_check_eq("defiant pays under a floor", DiceStats.evaluate("defiant", 3, defiant_ctx)["score"], 7)
-	_check_eq("a plain die does not", DiceStats.evaluate("classic", 3, plain_ctx)["score"], 3)
+	_check_eq("defiant pays under a floor", _landing("defiant", 3, defiant_ctx), 7)
+	_check_eq("a plain die is zeroed by the floor", _landing("classic", 3, plain_ctx), 0)
 
 	# Threshold turns a low face into a 6.
 	_check_eq("threshold counts a 2 as 6", DiceStats.evaluate("threshold", 2)["score"], 6)
@@ -435,6 +442,13 @@ func _test_new_dice() -> void:
 		_check("%s has a price" % id, DiceShop.BASE_PRICES.has(id))
 
 	RunState.reset_progress()
+
+
+## The full value of one landing: face score, then the landing bonus, then
+## the blind's rules. This is the same arithmetic the game does when a die
+## settles, so a test can check a die's worth the way the player sees it.
+func _landing(variant_id: String, face: int, ctx: Dictionary) -> int:
+	return DiceStats.landing_score(variant_id, face, ctx)["score"]
 
 
 ## Build the context a die scores itself with.

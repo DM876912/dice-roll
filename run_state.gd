@@ -202,8 +202,11 @@ func can_afford(variant_id: String) -> bool:
 ## Buy another copy of a die. Returns false if it's not for sale or you
 ## can't afford it — never silently charges the wrong amount.
 func buy_die(variant_id: String) -> bool:
-	# A die has to be in this level's stock. The shop's stock changes
-	# as the run deepens, so what you can buy is part of the decision.
+	# Both checks, and both matter. The die has to be in this level's stock
+	# (the shop's stock changes as the run deepens), and it has to have a
+	# price — a die with no price would be free.
+	if not DiceShop.is_for_sale(variant_id):
+		return false
 	if not DiceShop.is_in_stock(variant_id, level_index):
 		return false
 	var cost := next_cost(variant_id)
@@ -293,7 +296,10 @@ func remove_from_loadout(index: int) -> bool:
 func loadout_expected_value() -> float:
 	var total := 0.0
 	for variant_id in loadout:
-		total += DiceStats.expected_value(variant_id)
+		# The context matters: a Harmony die is worth more BECAUSE of the
+		# rest of the loadout, so the expected value has to see the loadout
+		# or it under-reports every build die.
+		total += DiceStats.expected_value(variant_id, round_context(variant_id))
 	return total
 
 

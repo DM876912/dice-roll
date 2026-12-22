@@ -287,28 +287,66 @@ static func evaluate(
 		score = floor_value
 		notes.append("counts as at least %d" % floor_value)
 
-	# The loadout bonuses — the ones that make a die part of a BUILD.
-	var loadout_bonus := _loadout_bonus(rules, context)
-	if loadout_bonus != 0:
-		score += loadout_bonus
-		notes.append("%s from your loadout" % _signed(loadout_bonus))
-
-	# Defiant: paid when the blind's floor would have scored this landing as
-	# nothing. The blind's own floor is applied later, to the whole
-	# landing — so the bonus has to be added here to lift the landing over
-	# that floor.
-	var blind_rules: Dictionary = context.get("blind_rules", {})
-	var blind_min := int(blind_rules.get("min_value", 0))
-	var defiant := int(rules.get("blind_floor_bonus", 0))
-	if blind_min > 0 and score < blind_min and defiant > 0:
-		score += defiant
-		notes.append("%s defiant" % _signed(defiant))
+	# NOTE: the loadout bonus and Defiant are NOT applied here. They belong to
+	# the LANDING, not to a face — a Harmony die pays for its siblings once,
+	# not once per face of an explosion chain. See landing_bonus().
 
 	# A die never scores negative — penalties can zero a face out but not
 	# push the total below zero.
 	score = maxi(score, 0)
 
 	return {"score": score, "notes": notes}
+
+
+## The bonus a LANDING earns, on top of its face scores.
+##
+## These are the bonuses that belong to the landing rather than to a face:
+## the loadout bonuses (a Harmony die pays for its siblings once, not once
+## per face of an explosion chain) and Defiant (which asks whether the
+## blind's floor would have zeroed this landing).
+static func landing_bonus(
+	variant_id: String,
+	landing_total: int,
+	context: Dictionary
+) -> int:
+	var rules := get_rules(variant_id)
+	var bonus := _loadout_bonus(rules, context)
+
+	var blind_rules: Dictionary = context.get("blind_rules", {})
+	var blind_min := int(blind_rules.get("min_value", 0))
+	var defiant := int(rules.get("blind_floor_bonus", 0))
+	if blind_min > 0 and landing_total < blind_min and defiant > 0:
+		bonus += defiant
+
+	return bonus
+
+
+## The full value of one landing: the face score, plus the landing bonus,
+## plus the blind's rules.
+##
+## The game applies these in three steps because an explosion chain is
+## scored face by face and then settled once. This is the same arithmetic
+## for a single face, which is what the tests and the shop's EV read.
+static func landing_score(
+	variant_id: String,
+	face_value: int,
+	context: Dictionary = {}
+) -> Dictionary:
+	var face_result := evaluate(variant_id, face_value, context)
+	var total: int = face_result["score"]
+	var notes: Array = face_result["notes"]
+
+	var bonus := landing_bonus(variant_id, total, context)
+	if bonus != 0:
+		total += bonus
+		notes.append("%s from your loadout" % _signed(bonus))
+
+	var blind_rules: Dictionary = context.get("blind_rules", {})
+	var blind_score := apply_blind(total, blind_rules, get_rules(variant_id))
+	if blind_score != total:
+		notes.append("blind %d → %d" % [total, blind_score])
+
+	return {"score": blind_score, "notes": notes}
 
 
 ## The bonuses a die earns from the shape of your loadout.
@@ -415,8 +453,8 @@ static func apply_blind(
 ## expected score, up to the chain cap.
 ##
 ## The shop prices dice against this number — see dice_shop.gd.
-static func expected_value(variant_id: String) -> float:
-	var dist := landing_distribution(variant_id)
+static func expected_value(variant_id: String, context: Dictionary = {}) -> float:
+	var dist := landing_distribution(variant_id, context)
 	var total := 0.0
 	for score in dist.keys():
 		total += float(score) * float(dist[score])
@@ -458,6 +496,9 @@ static func _expand_distribution(
 			)
 		else:
 			var total := acc_score + score
+			# The landing bonus belongs to the landing, so it is added once
+			# here at the end of the chain — not once per face.
+			total += float(landing_bonus(variant_id, int(total), context))
 			dist[total] = float(dist.get(total, 0.0)) + new_prob
 
 
@@ -486,6 +527,14 @@ static func best_of_expected_value(variant_id: String, n: int) -> float:
 	for value in dp.keys():
 		total += float(value) * float(dp[value])
 	return total
+
+
+## The loadout bonus this die is currently earning.
+##
+## The hover card shows this, so the player can see a Harmony die paying
+## them +2 without having to work it out from the loadout.
+static func current_loadout_bonus(variant_id: String, context: Dictionary) -> int:
+	return _loadout_bonus(get_rules(variant_id), context)
 
 
 ## Format a number with an explicit sign ("+2" / "-3").

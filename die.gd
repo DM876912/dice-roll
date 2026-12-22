@@ -255,11 +255,19 @@ func _resolve_settle() -> void:
 	# Chain complete — report it as a single roll.
 	if _chain_faces.size() > 1:
 		_chain_notes.append("%d-roll chain" % _chain_faces.size())
-	var blind_score := DiceStats.apply_blind(
-		_chain_score, RunState.current_blind_rules(), DiceStats.get_rules(variant_id)
+	# The loadout bonus belongs to the LANDING, so it is added once here and
+	# not once per face of the chain.
+	var bonus := DiceStats.landing_bonus(
+		variant_id, _chain_score, RunState.round_context(variant_id)
 	)
-	if blind_score != _chain_score:
-		_chain_notes.append("blind %d → %d" % [_chain_score, blind_score])
+	var landing := _chain_score + bonus
+	if bonus != 0:
+		_chain_notes.append("loadout %+d" % bonus)
+	var blind_score := DiceStats.apply_blind(
+		landing, RunState.current_blind_rules(), DiceStats.get_rules(variant_id)
+	)
+	if blind_score != landing:
+		_chain_notes.append("blind %d → %d" % [landing, blind_score])
 	_record_landing(blind_score, _debug_roll)
 	roll_finished.emit(blind_score, _chain_faces.duplicate(), _chain_notes)
 	print("[die] rolled ", _chain_faces, " -> ", blind_score, " ", _chain_notes)
@@ -324,11 +332,17 @@ var _holding_retry: bool = false
 func _finalize_pending_chain() -> void:
 	if _chain_faces.is_empty():
 		return
-	var blind_score := DiceStats.apply_blind(
-		_chain_score, RunState.current_blind_rules(), DiceStats.get_rules(variant_id)
+	var bonus := DiceStats.landing_bonus(
+		variant_id, _chain_score, RunState.round_context(variant_id)
 	)
-	if blind_score != _chain_score:
-		_chain_notes.append("blind %d → %d" % [_chain_score, blind_score])
+	var landing := _chain_score + bonus
+	if bonus != 0:
+		_chain_notes.append("loadout %+d" % bonus)
+	var blind_score := DiceStats.apply_blind(
+		landing, RunState.current_blind_rules(), DiceStats.get_rules(variant_id)
+	)
+	if blind_score != landing:
+		_chain_notes.append("blind %d → %d" % [landing, blind_score])
 	_record_landing(blind_score)
 	roll_finished.emit(blind_score, _chain_faces.duplicate(), _chain_notes)
 	_reset_chain()

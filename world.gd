@@ -18,6 +18,7 @@ extends Node3D
 const DIE_SCENE = preload("res://die.tscn")
 const DiceVariants = preload("res://dice_variants.gd")
 const DiceStats = preload("res://dice_stats.gd")
+const DieCard = preload("res://die_card.gd")
 const SHOP_SCENE := "res://shop.tscn"
 const WIN_FADE_IN := 0.4
 const WIN_FADE_OUT := 4.0
@@ -56,6 +57,8 @@ const INVENTORY_SIZE := 6
 var _inventory_available: Array[bool] = []
 # HUD button refs, in slot-index order. Set in _build_hud.
 var _inventory_buttons: Array[Button] = []
+## The one hover card, shared by every die on the HUD.
+var _die_card: Control
 # The stat-name label under each slot button. Kept in sync with the buttons
 # so a spent slot can be dimmed along with its button.
 var _inventory_stat_labels: Array[Label] = []
@@ -168,6 +171,12 @@ func _build_hud() -> void:
 	var hud_layer := CanvasLayer.new()
 	add_child(hud_layer)
 
+	# One hover card, shared by every die on the HUD. It is populated on
+	# hover, so it always describes the die as it is RIGHT NOW — which
+	# matters, because a Harmony die's value depends on the loadout.
+	_die_card = DieCard.new()
+	hud_layer.add_child(_die_card)
+
 	# --- Score panel (top-left) ----------------------------------------------
 	var score_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 16))
 	hud_layer.add_child(score_panel)
@@ -241,7 +250,9 @@ func _build_hud() -> void:
 	# --- Controls panel (top-center, just above inventory) ------------------
 	# Moved here from bottom-left now that the inventory strip occupies the
 	# bottom of the screen. Centering keeps it readable without crowding a side.
-	var controls_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 110))
+	# It has to clear the score panel above it — the score panel's breakdown
+	# line runs long, and a panel drawn over it clips the text.
+	var controls_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 146))
 	hud_layer.add_child(controls_panel)
 
 	var controls_vbox := VBoxContainer.new()
@@ -367,6 +378,7 @@ func _build_hud() -> void:
 		slot.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0))
 		slot_column.add_child(slot)
 		_inventory_buttons.append(slot)
+		DieCard.attach(slot, _die_card, variant_id)
 
 		# Stat name under the button — the die's mechanical edge, visible
 		# without hovering.
