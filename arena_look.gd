@@ -12,6 +12,10 @@ extends Node3D
 ##   * a raised gold rail around the cloth;
 ##   * a light grey room — the walls were near-black, which made the far
 ##     end of the table disappear into a void;
+##   * a cloth whose COLOUR says where you are in the run: every level
+##     (ante) has its own table colour and every blind in it a darker
+##     shade of that colour (see arena_palette.gd);
+##   * three walls of ONE height, so the room is a box and not a step.
 ##   * a warm key light from above/front that casts the dice's shadows,
 ##     a cool fill from the other side and a soft overhead lamp that gives
 ##     the table its pool of light.
@@ -23,15 +27,20 @@ extends Node3D
 # --------------------------------------------------------------------------
 # Palette
 # --------------------------------------------------------------------------
-# The cloth is a deep teal-green. Green is the one hue that stays clear of
-# both the warm dice (gold, ember, fuse) and the cold ones (glass, drift,
-# harmony), while the near-black obsidian/parity dice keep a readable
-# silhouette against it because the cloth is lighter than they are.
-const FELT_LIT := Color("1c6f5c")      # the pool of light in the middle
-const FELT_MID := Color("12483c")      # the average cloth
-const FELT_SHADOW := Color("0d2f28")   # the cloth in the corners
+# The cloth's COLOUR comes from the run, not from here: each level (ante)
+# has its own table colour and each blind in that level a darker shade of
+# it, so the room tells the player where they are before they read a word
+# of HUD. See arena_palette.gd for the colours and the reasoning.
+#
+# What is fixed here is the cloth's VALUE. The near-black dice (obsidian,
+# parity) only read against the cloth because the cloth is lighter than
+# they are, so every table is pitched at the same depth and only the hue
+# moves.
+const ArenaPalette = preload("res://arena_palette.gd")
+
+# The gold painted on the cloth and the rail around it. Gold on every
+# table, so the border is a constant the player can rely on.
 const FELT_GOLD := Color("e6bd63")     # the painted border line
-const MOTIF_INK := Color("a8dcc4")     # the faint suit motifs
 const RAIL_GOLD := Color("8a6522")
 const RAIL_BASE := Color("5f4214")
 
@@ -42,9 +51,6 @@ const RAIL_BASE := Color("5f4214")
 ## A light grey room reads as a room, and the dark dice (obsidian, parity)
 ## still silhouette against it.
 const WALL_GREY := Color("a7acb7")
-## The floor slab under the table stays dark — it is barely seen, and a
-## dark floor keeps the cloth the brightest thing in the room.
-const FLOOR_DARK := Color("1a1c24")
 ## The backdrop quads sit just inside the walls, so they ARE the walls as
 ## far as the player is concerned. They are unlit, so these are the exact
 ## colours on screen: light grey where the table lamp reaches the wall,
@@ -69,9 +75,25 @@ const RAIL_H := 0.20         # rail height above the cloth
 const RAIL_BASE_H := 0.09    # the wider, darker foot of the rail
 const RAIL_CAP_W := 0.42     # the narrower, brighter cap on top of it
 
+# --- The room's shell -------------------------------------------------------
+# The floor slab is one unit tall and centred on the origin, so its top
+# face is at y = 0.5. Every wall stands on that face.
+const FLOOR_TOP := 0.5
+## ALL THREE WALLS ARE THIS TALL.
+##
+## They used to be three different heights (the front wall was 11.4 units
+## and the side walls 13.9 and 13.2), which made the room read as a set of
+## slabs at different heights rather than a box. One height makes it a
+## room.
+const WALL_HEIGHT := 14.0
+const WALL_TOP := FLOOR_TOP + WALL_HEIGHT  # 14.5
+## The dark lid that caps each wall's top edge.
+const WALL_CAP_Y := WALL_TOP + 0.04
+const WALL_CAP_THICK := 0.12
+
 # The key light's direction: steeply down, tilted in from the front right so
 # the dice throw their shadows back and to the left where they can be seen.
-# It has to be steep: the side walls are thirteen units tall, and a shallow
+# It has to be steep: the side walls are fourteen units tall, and a shallow
 # light would have the right wall throw its shadow across half the cloth.
 const KEY_PITCH_DEG := -68.0
 const KEY_YAW_DEG := 45.0
@@ -87,11 +109,19 @@ const MOTIF_COLS := 5
 const MOTIF_ROWS := 6
 
 ## The cloth texture is expensive to build, so keep it around: leaving the
-## arena and coming back should not pay for it twice.
-static var _felt_cache: ImageTexture = null
+## arena and coming back should not pay for it twice. One texture per
+## TABLE COLOUR, keyed by the colour it was built for.
+static var _felt_cache: Dictionary = {}
+
+## The room's colours for this round, straight from the run state: the
+## cloth's three tones, the slab under the table and the motif ink.
+var _palette: Dictionary = {}
 
 
 func _ready() -> void:
+	_palette = ArenaPalette.palette(
+		RunState.level_index, RunState.blind_index
+	)
 	_build_cloth()
 	_build_rail()
 	_build_backdrop()
@@ -118,9 +148,7 @@ func _build_cloth() -> void:
 	felt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var mat := StandardMaterial3D.new()
-	if _felt_cache == null:
-		_felt_cache = _make_felt_texture()
-	mat.albedo_texture = _felt_cache
+	mat.albedo_texture = _felt_texture()
 	mat.roughness = 0.97
 	mat.metallic = 0.0
 	# Cloth has almost no specular. Left at the default the key light
@@ -130,6 +158,18 @@ func _build_cloth() -> void:
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	felt.material_override = mat
 	add_child(felt)
+
+
+## The cloth texture for THIS table's colour, built once and kept.
+##
+## The texture bakes the colour in, so every table colour needs its own
+## texture — hence the cache is keyed by colour rather than holding a
+## single image.
+func _felt_texture() -> ImageTexture:
+	var key := str(_palette.get("lit", Color.WHITE)).to_lower()
+	if not _felt_cache.has(key):
+		_felt_cache[key] = _make_felt_texture()
+	return _felt_cache[key]
 
 
 # --------------------------------------------------------------------------
@@ -214,10 +254,19 @@ func _build_backdrop() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 
-	# The back wall, and then the two side walls.
-	_add_backdrop(mat, Vector3(0.0, 6.2, -9.57), Vector2(17.1, 11.4), 0.0)
-	_add_backdrop(mat, Vector3(-7.07, 7.55, 0.2), Vector2(19.2, 13.9), 90.0)
-	_add_backdrop(mat, Vector3(8.47, 6.9, 0.0), Vector2(21.1, 13.2), -90.0)
+	# The back wall, and then the two side walls. All three are the same
+	# height, so the backdrop quads are too — they ARE the walls as far as
+	# the player is concerned.
+	var wall_centre_y := FLOOR_TOP + WALL_HEIGHT * 0.5
+	_add_backdrop(
+		mat, Vector3(0.0, wall_centre_y, -9.57), Vector2(17.1, WALL_HEIGHT), 0.0
+	)
+	_add_backdrop(
+		mat, Vector3(-7.07, wall_centre_y, 0.2), Vector2(19.2, WALL_HEIGHT), 90.0
+	)
+	_add_backdrop(
+		mat, Vector3(8.47, wall_centre_y, 0.0), Vector2(21.1, WALL_HEIGHT), -90.0
+	)
 
 	# The tops of the walls catch the key light and read as two stray
 	# lines across the room. Cap them with unlit grey, a shade darker
@@ -225,9 +274,18 @@ func _build_backdrop() -> void:
 	var cap := StandardMaterial3D.new()
 	cap.albedo_color = Color("6f747f")
 	cap.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_add_wall_cap(cap, Vector3(0.0, 11.94, -10.1), Vector3(17.3, 0.12, 1.3))
-	_add_wall_cap(cap, Vector3(-7.6, 14.54, 0.2), Vector3(1.3, 0.12, 19.4))
-	_add_wall_cap(cap, Vector3(9.0, 13.54, 0.0), Vector3(1.3, 0.12, 21.3))
+	_add_wall_cap(
+		cap, Vector3(0.0, WALL_CAP_Y, -10.1),
+		Vector3(17.3, WALL_CAP_THICK, 1.3)
+	)
+	_add_wall_cap(
+		cap, Vector3(-7.6, WALL_CAP_Y, 0.2),
+		Vector3(1.3, WALL_CAP_THICK, 19.4)
+	)
+	_add_wall_cap(
+		cap, Vector3(9.0, WALL_CAP_Y, 0.0),
+		Vector3(1.3, WALL_CAP_THICK, 21.3)
+	)
 
 
 ## A dark lid over the top edge of a wall.
@@ -335,7 +393,7 @@ func _find_key_light() -> DirectionalLight3D:
 
 
 # --------------------------------------------------------------------------
-# The walls go light grey, the floor slab stays dark
+# The walls go light grey, the floor slab takes the table's darkest tone
 # --------------------------------------------------------------------------
 func _style_shell() -> void:
 	var parent := get_parent()
@@ -346,7 +404,7 @@ func _style_shell() -> void:
 	wall_mat.roughness = 0.92
 	wall_mat.metallic = 0.0
 	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = FLOOR_DARK
+	floor_mat.albedo_color = _palette.get("floor", Color("1a1c24"))
 	floor_mat.roughness = 0.92
 	floor_mat.metallic = 0.0
 	for node_name in ["Floor", "FrontWall", "LeftWall", "RightWall"]:
@@ -354,7 +412,7 @@ func _style_shell() -> void:
 		if node == null:
 			continue
 		var mat := floor_mat if node_name == "Floor" else wall_mat
-		# The walls are thirteen units tall. If they cast shadows they
+		# The walls are fourteen units tall. If they cast shadows they
 		# throw one right across the cloth, so the scenery is lit but does
 		# not block the light. A CSG shape draws through an internal
 		# MeshInstance3D, which is hidden from get_children() unless
@@ -376,7 +434,13 @@ func _style_shell() -> void:
 ## Builds the felt texture from scratch: fibre noise over a slow mottle, a
 ## cross-hatched weave, a radial vignette baked in, a painted double gold
 ## border and a scatter of faint suit motifs.
+##
+## The colour is this table's colour, so each table gets its own texture.
 func _make_felt_texture() -> ImageTexture:
+	var felt_lit: Color = _palette.get("lit", Color("1c6f5c"))
+	var felt_mid: Color = _palette.get("mid", Color("12483c"))
+	var felt_shadow: Color = _palette.get("shadow", Color("0d2f28"))
+	var motif_ink: Color = _palette.get("motif", Color("a8dcc4"))
 	var w := 256
 	# Match the cloth's proportions so the weave is not stretched.
 	var h := int(round(float(w) * (FELT_Z1 - FELT_Z0) / (FELT_X1 - FELT_X0)))
@@ -427,10 +491,10 @@ func _make_felt_texture() -> ImageTexture:
 			var cross := (weave[x] - 0.5) * 0.5 + (weave[y] - 0.5) * 0.5
 			var bright := 1.0 + 0.075 * grain + 0.045 * mottle + 0.07 * cross
 
-			var col := FELT_MID.lerp(
-				FELT_LIT, clampf((vig - 0.5) / 0.5, 0.0, 1.0)
+			var col := felt_mid.lerp(
+				felt_lit, clampf((vig - 0.5) / 0.5, 0.0, 1.0)
 			)
-			col = col.lerp(FELT_SHADOW, 1.0 - vig)
+			col = col.lerp(felt_shadow, 1.0 - vig)
 			col *= bright
 
 			# The painted border: two thin gold lines just inside the rail,
@@ -453,7 +517,7 @@ func _make_felt_texture() -> ImageTexture:
 			if absf(gx) < 1.15 and absf(gy) < 1.15:
 				var index := cell_x + cell_y * MOTIF_COLS
 				if _suit_hit(index, gx, gy):
-					col = col.lerp(MOTIF_INK, 0.075)
+					col = col.lerp(motif_ink, 0.075)
 
 			var i := (y * w + x) * 4
 			data[i] = col.r8

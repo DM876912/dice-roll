@@ -14,7 +14,7 @@ Open the project in Godot 4.7+ (Jolt Physics, Forward+ renderer) and press **F5*
 godot --headless res://tests/test_economy.tscn
 ```
 
-80 assertions across the stat layer, the run state, the arena's scoring and the shop. Exits non-zero on failure.
+233 assertions across the stat layer, the run state, the arena's scoring and the shop. Exits non-zero on failure.
 
 ## Controls
 
@@ -202,7 +202,14 @@ world.gd            — HUD, inventory strip (6 slots, one die each), audio
                       shared re-throw budget, end-of-round payout
 shop.gd             — the between-rounds hub: round report, dice catalog,
                       collection, loadout editor, upgrades
-tests/              — headless test suite (80 assertions)
+arena_look.gd       — the arena's LOOK: procedural felt, gold rail, room
+                      shell, lights. Visual only — the scene's CSG floor
+                      keeps the collision
+arena_palette.gd    — the room's colours: one table hue per level (ante),
+                      a darker shade of it per blind
+tools/shot_arena.gd — screenshot tool: renders the arena (and a spread of
+tools/shot_levels.gd dice) to /tmp for checking the look
+tests/              — headless test suite (233 assertions)
 sounds/             — placeholder SFX (synthesized WAVs, swappable):
                       select.wav (UI click), impact.wav (die contact thud),
                       score.wav (settle chime)
@@ -230,6 +237,9 @@ icon.svg            — project icon
   - **select** — fires on `button_down` of any inventory slot. Sharp 1500 Hz click with a 6 ms exp decay.
   - **impact** — connected to each die's `body_entered` signal. Die.tscn sets `contact_monitor = true` + `max_contacts_reported = 4`. Low thud (120/250/80 Hz with brown-noise overlay) with a 70 ms exp decay. Globally throttled to one sound per 70 ms (`IMPACT_COOLDOWN_MS`) so a chaotic roll doesn't drown the score chime — two dice colliding at the same instant register as one impact (single physical event).
   - **score** — fires from `_on_die_rolled` (one chime per settled die). 880/1320/1760 Hz triad (A5 + E6 + A6) bell-like decay. Multiple dice settling in the same frame layer their chimes; the additive overlap sounds pleasing rather than clipping.
+- **The room's look:** `arena_look.gd` builds the whole room in code — a procedurally generated felt texture (fibre noise over a blotchy mottle, a baked vignette, a painted double gold border and faint suit motifs), a raised gold rail, a light grey shell and the lights. It is visual only: the scene's CSG floor keeps the collision, so the dice land exactly where they always did.
+- **The table says where you are:** the cloth's colour comes from the run, not from the script. Each **level (ante)** has its own table colour — green, blue, red, purple — and each **blind** inside a level gets a darker shade of it, so a new blind is a darker table and a new level is a different colour entirely. `arena_palette.gd` holds the colours. The cloth's *value* never changes: the near-black dice only read against a cloth lighter than they are.
+- **One room, one height:** the three walls of the room are all the same height (14 units, standing on the floor slab), so the arena reads as a box instead of a set of slabs at different heights.
 
 ## Tech
 
