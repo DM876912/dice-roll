@@ -468,22 +468,50 @@ static func expected_value(variant_id: String, context: Dictionary = {}) -> floa
 ## The backbone of the shop: expected value, best-of-N value and the odds of
 ## any given score all fall out of this one distribution.
 static func landing_distribution(variant_id: String, context: Dictionary = {}) -> Dictionary:
-	var explode := explode_faces(variant_id)
 	var dist: Dictionary = {}
-	_expand_distribution(variant_id, explode, context, 0.0, 1.0, 0, dist)
+	for outcome in landing_outcomes(variant_id, context):
+		var total := int(outcome["total"])
+		dist[total] = float(dist.get(total, 0.0)) + float(outcome["prob"])
 	return dist
 
 
-## Recursive worker for landing_distribution. Walks every possible chain of
-## faces, tracking the running score and the probability of reaching it.
-static func _expand_distribution(
+## Every landing this die can produce, as a list of outcomes.
+##
+## Each outcome is {"total": int, "face": int, "prob": float}:
+##
+##   total — the landing's score BEFORE the blind's rules (the blind is
+##           applied by the caller, exactly as apply_blind always has).
+##   face  — the face the die is SHOWING when the landing ends, which is
+##           the last face of an explosion chain.
+##   prob  — how often this outcome comes up.
+##
+## The FACE is what the hand is made of. A landing of 22 from an exploding
+## die shows a 4, and it is the 4 that sits in the pair or the straight —
+## so the hand cannot be worked out from the score alone. This is the same
+## enumeration as landing_distribution(), with the face kept, so the two
+## can never drift apart.
+static func landing_outcomes(variant_id: String, context: Dictionary = {}) -> Array:
+	var explode := explode_faces(variant_id)
+	var out: Array = []
+	_expand_outcomes(variant_id, explode, context, 0.0, 1.0, 0, 0, out)
+	return out
+
+
+## Recursive worker for landing_outcomes. Walks every possible chain of
+## faces, tracking the running score, the probability of reaching it, and
+## the face the chain ends on.
+##
+## The depth cap matches the game's: the first face plus MAX_EXPLOSIONS
+## extra rolls, so a chain is at most four faces long.
+static func _expand_outcomes(
 	variant_id: String,
 	explode: Array[int],
 	context: Dictionary,
 	acc_score: float,
 	prob: float,
 	depth: int,
-	dist: Dictionary
+	last_face: int,
+	out: Array
 ) -> void:
 	for face in range(1, 7):
 		var score := float(evaluate(variant_id, face, context)["score"])
@@ -491,15 +519,16 @@ static func _expand_distribution(
 		# The chain continues while an exploding face comes up, up to the
 		# cap: the first face plus MAX_EXPLOSIONS extra rolls.
 		if explode.has(face) and depth < MAX_EXPLOSIONS:
-			_expand_distribution(
-				variant_id, explode, context, acc_score + score, new_prob, depth + 1, dist
+			_expand_outcomes(
+				variant_id, explode, context, acc_score + score, new_prob,
+				depth + 1, face, out
 			)
 		else:
 			var total := acc_score + score
 			# The landing bonus belongs to the landing, so it is added once
 			# here at the end of the chain — not once per face.
 			total += float(landing_bonus(variant_id, int(total), context))
-			dist[total] = float(dist.get(total, 0.0)) + new_prob
+			out.append({"total": int(total), "face": face, "prob": new_prob})
 
 
 ## Expected score of the BEST of `n` landings of this die.

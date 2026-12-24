@@ -103,9 +103,84 @@ static func stock_for_level(level_index: int) -> Array[String]:
 	return ids
 
 
+## How many dice the shop shows at once.
+##
+## This is the SHELF — the dice on sale right now — and it is smaller than
+## the level's stock on purpose. A reroll that could not change anything
+## would be a button that charges coins for nothing, so the shelf has to be
+## a real slice of the pool.
+##
+## Four is the number, and it is Balatro's: a Balatro shop shows two jokers
+## and two consumables, and four dice is the same size of decision. It is
+## also small enough that the deep table — thirteen dice in stock — makes
+## you hunt for the one you want, and big enough that the early table is
+## not a chore.
+const SHOP_SIZE := 4
+
+
+## How much DEEP POCKETS takes off every reroll.
+##
+## The discount is on EVERY reroll rather than on one free one, because a
+## free reroll at every shop would be worth far more than its price.
+const DEEP_POCKETS_DISCOUNT := 2
+
+
+## The dice ON THE SHELF right now.
+##
+## The level's stock is a POOL and the shelf is a slice of it, so a reroll
+## genuinely changes what you can buy — otherwise "reroll" would be a
+## button that costs money and does nothing.
+##
+## The shelf is re-drawn for every blind, because the shop restocks between
+## blinds the way Balatro's does. The shuffle is seeded by the level, the
+## blind and the reroll number, so the same reroll always shows the same
+## shelf: a save reloaded mid-shop does not shuffle the shop under the
+## player's fingers.
+static func offered_stock(
+	level_index: int, blind_index: int, roll: int = 0
+) -> Array[String]:
+	var pool := stock_for_level(level_index)
+	if pool.size() <= SHOP_SIZE:
+		return pool
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(level_index) * 7919 + blind_index * 104729 + roll * 130363
+	var shuffled: Array[String] = pool.duplicate()
+	for i in range(shuffled.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var held := shuffled[i]
+		shuffled[i] = shuffled[j]
+		shuffled[j] = held
+	return shuffled.slice(0, SHOP_SIZE)
+
+
 ## Is this die in the shop's stock at this level?
 static func is_in_stock(variant_id: String, level_index: int) -> bool:
 	return stock_for_level(level_index).has(variant_id)
+
+
+## What the Nth reroll of a shop visit costs.
+##
+## The first is cheap and the rest are dearer, so rerolling once is a
+## decision and rerolling repeatedly is a habit. `step` is 1 for the first
+## reroll of the visit.
+##
+## Three coins is the right weight against this game's prices: a die costs
+## three to twelve, so a reroll is a fraction of a die rather than a whole
+## one. It has to be cheap enough that hunting for the die you want is a
+## real option, and dearer on the second and third try so that it is a
+## choice rather than a reflex.
+static func reroll_price(step: int) -> int:
+	return 3 + 2 * maxi(0, step - 1)
+
+
+## Can the shop be rerolled at this level?
+##
+## Only if the shelf is a proper slice of the stock — a level whose whole
+## stock already fits on the shelf has nothing to reroll TO, because the
+## shelf already shows everything.
+static func can_reroll(level_index: int) -> bool:
+	return stock_for_level(level_index).size() > SHOP_SIZE
+
 
 ## The variant ids the shop offers, in a stable order.
 static func for_sale_ids() -> Array[String]:

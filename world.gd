@@ -18,6 +18,7 @@ extends Node3D
 const DIE_SCENE = preload("res://die.tscn")
 const DiceVariants = preload("res://dice_variants.gd")
 const DiceStats = preload("res://dice_stats.gd")
+const DiceHands = preload("res://dice_hands.gd")
 const DieCard = preload("res://die_card.gd")
 const UITheme = preload("res://ui_theme.gd")
 const SHOP_SCENE := "res://shop.tscn"
@@ -87,6 +88,36 @@ var _last_roll: int = 0
 var _last_faces: Array[int] = []
 var _last_notes: Array[String] = []
 
+## What each die on the table is SHOWING, by die instance id.
+##
+## The face comes from the die's roll signal rather than from reading its
+## mesh transform, because the signal IS the authoritative answer: it is the
+## same value the score was computed from, so the hand and the score can
+## never disagree about what a die is showing.
+var _die_faces: Dictionary = {}
+
+# --- The hand -----------------------------------------------------------------
+#
+# THE BIG RULE: the dice on the table make a HAND, and the hand multiplies
+# everything they scored. A pair is worth twice; a full house six times;
+# six of a kind twelve times. The hand is made of the faces the dice are
+# SHOWING, so a re-throw can change the hand — which is the decision the
+# round is now about, instead of "which die do I feed to the re-throw".
+var _hand: String = DiceHands.NOTHING
+## The best hand this round. It sticks: the score is the dice's total times
+## the BEST hand you made, so breaking your hand with a re-throw never
+## takes your points away. You can only ever go up.
+var _best_hand: String = DiceHands.NOTHING
+## The round score — the dice's total multiplied by the best hand.
+var _score: int = 0
+## What the score counter is showing. It animates up to _score, because a
+## number that jumps is a number you don't feel.
+var _displayed_score: int = 0
+var _score_tween: Tween
+## The arena's juice node — popups, sparks, shakes. Optional: the game
+## plays perfectly well without it.
+var _fx: Node3D
+
 # How many re-throws the player has left this round. SHARED across all six
 # dice — that's the point. A die keeps its best landing, so a re-throw can
 # only help; if every die could re-throw freely, the round would be decided
@@ -103,6 +134,12 @@ var _target_label: Label
 var _blind_label: Label
 var _coins_label: Label
 var _retries_label: Label
+## The hand the dice are making, and what it is worth.
+var _hand_label: Label
+## What the hand would have to BE to be worth more — the thing to aim for.
+var _hand_hint_label: Label
+## The multiplier the hand is worth, sat beside the score.
+var _mult_label: Label
 ## The blind's badge — blue for Small, red for Big, purple for Boss.
 var _blind_badge: TextureRect
 var _win_label: Label
@@ -120,6 +157,11 @@ var _drag_in_progress: bool = false
 var _audio_select: AudioStreamPlayer
 var _audio_impact: AudioStreamPlayer
 var _audio_score: AudioStreamPlayer
+var _audio_hand: AudioStreamPlayer
+var _audio_fanfare: AudioStreamPlayer
+var _audio_fail: AudioStreamPlayer
+var _audio_coin: AudioStreamPlayer
+var _audio_ante: AudioStreamPlayer
 
 # Global throttle on impact sounds. Multiple dice can be in flight at once,
 # each firing body_entered on contact — without a cap, six dice rolling
@@ -138,6 +180,7 @@ func _ready() -> void:
 		_slot_filled.append(false)
 	_target = RunState.current_target()
 	_retries_left = RunState.retries_per_round()
+	_fx = get_node_or_null("ArenaFX")
 	_build_audio()
 	_build_hud()
 	_update_hud()
@@ -151,6 +194,11 @@ func _build_audio() -> void:
 	_audio_select = _make_audio_player("res://sounds/select.wav", -3.0)
 	_audio_impact = _make_audio_player("res://sounds/impact.wav", -2.0)
 	_audio_score = _make_audio_player("res://sounds/score.wav", -5.0)
+	_audio_hand = _make_audio_player("res://sounds/hand_up.wav", -4.0)
+	_audio_fanfare = _make_audio_player("res://sounds/fanfare.wav", -3.0)
+	_audio_fail = _make_audio_player("res://sounds/fail.wav", -4.0)
+	_audio_coin = _make_audio_player("res://sounds/coin.wav", -6.0)
+	_audio_ante = _make_audio_player("res://sounds/ante.wav", -6.0)
 
 
 # Build a non-positional AudioStreamPlayer and load its stream. Returns the
@@ -189,8 +237,18 @@ func _build_hud() -> void:
 	score_vbox.add_theme_constant_override("separation", 4)
 	score_panel.add_child(score_vbox)
 
+	# The score, with the hand's multiplier sat beside it. The multiplier
+	# is a separate, gold, big number because it is the thing the player is
+	# chasing — the score is just dice, the multiplier is the game.
+	var score_row := HBoxContainer.new()
+	score_row.add_theme_constant_override("separation", 10)
+	score_vbox.add_child(score_row)
+
 	_total_label = UITheme.make_label("Score: 0", 28, UITheme.CREAM, true)
-	score_vbox.add_child(_total_label)
+	score_row.add_child(_total_label)
+
+	_mult_label = UITheme.make_label("x1", 28, UITheme.GOLD, true)
+	score_row.add_child(_mult_label)
 
 	_last_label = UITheme.make_label("Last roll: —", 16, UITheme.DIM)
 	score_vbox.add_child(_last_label)
@@ -200,6 +258,19 @@ func _build_hud() -> void:
 	# die's landing against the ones next to it.
 	_breakdown_label = UITheme.make_label("Dice: —", 14, UITheme.DIM)
 	score_vbox.add_child(_breakdown_label)
+
+	# THE HAND — what the dice on the table are making. This is the line
+	# the player reads between throws, because it tells them what their
+	# dice are currently worth and (on the hint line below) what they
+	# should be aiming for.
+	_hand_label = UITheme.make_label("HAND: NOTHING", 18, UITheme.CREAM, true)
+	score_vbox.add_child(_hand_label)
+
+	# The next hand up the ladder — what would be worth more. It is the
+	# only instruction the game gives, and it is the whole strategy of a
+	# re-throw: is this die worth spending one of three throws on?
+	_hand_hint_label = UITheme.make_label("", 13, UITheme.DIM)
+	score_vbox.add_child(_hand_hint_label)
 
 	# --- Target panel (top-right) --------------------------------------------
 	# For PRESET_TOP_RIGHT, both anchors are 1.0 so the panel grows leftward
@@ -252,12 +323,12 @@ func _build_hud() -> void:
 	)
 	target_vbox.add_child(_retries_label)
 
-	# --- Controls panel (top-center, just above inventory) ------------------
-	# Moved here from bottom-left now that the inventory strip occupies the
-	# bottom of the screen. Centering keeps it readable without crowding a side.
-	# It has to clear the score panel above it — the score panel's breakdown
-	# line runs long, and a panel drawn over it clips the text.
-	var controls_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 146))
+	# --- Controls panel (below the score panel, above the inventory) -------
+	# It has to clear the score panel above it. The score panel grew when
+	# the hand line and the next-hand hint were added, so the controls
+	# panel has to start below its new bottom edge — at 146 it clipped
+	# the hint line, which is the one line the player actually reads.
+	var controls_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 172))
 	hud_layer.add_child(controls_panel)
 
 	var controls_vbox := VBoxContainer.new()
@@ -409,7 +480,11 @@ func _create_panel(preset: int, margin: Vector2) -> PanelContainer:
 		# panel's computed width is (offset_right - offset_left) = (-16 - 0)
 		# = -16 and it collapses off-screen. PanelContainer doesn't auto-size
 		# cleanly when both anchors share a value. Same for offset_bottom.
-		panel.offset_left = -250.0
+		#
+		# The width has to fit the blind's rule line, which wraps inside a
+		# 280px label next to a 24px badge — so the panel is 340 wide, not
+		# 250. At 250 the rule text was clipped by the screen edge.
+		panel.offset_left = -356.0
 		panel.offset_top = margin.y
 		panel.offset_right = -margin.x
 		panel.offset_bottom = 90.0
@@ -484,7 +559,7 @@ func _spawn_die_for_inventory(slot_index: int) -> RigidBody3D:
 	# so a single simultaneous contact between two dice produces one
 	# sound (not two overlapping — both dice fire body_entered but the
 	# global cooldown dedupes them).
-	die.body_entered.connect(_on_die_impact)
+	die.body_entered.connect(_on_die_impact.bind(die))
 	# Connect the cancel callback. The signal `inventory_drag_canceled(slot_index)`
 	# emits the slot index as its one argument, and we bind only the die ref —
 	# so the actual call shape is (slot_index_emitted, die_bound) = two args
@@ -596,12 +671,160 @@ func _on_die_rolled(score: int, faces: Array[int], notes: Array[String], die) ->
 	_last_roll = score
 	_last_faces = faces
 	_last_notes = notes
+
+	# Remember what this die is SHOWING.
+	#
+	# The face comes from the roll signal rather than from the die's mesh
+	# transform, because the signal IS the authoritative answer: it is the
+	# same value the score was computed from, so the hand and the score can
+	# never disagree about what a die is showing. For an explosion chain
+	# the LAST face in the array is the one the die came to rest on.
+	if faces.size() > 0 and die != null:
+		_die_faces[die.get_instance_id()] = {
+			"die": die,
+			"face": int(faces[faces.size() - 1]),
+		}
+
+	# The dice just settled, so the table might be making a different hand
+	# than it was. Recompute it — this is where a hand going UP is caught,
+	# and where the flourish fires.
+	_update_hand()
+
+	# The score popup: the number rises off the die that earned it, in the
+	# die's own colour. It is the difference between "your score is 42" and
+	# "THAT die just gave you 12".
+	_popup_score(die, score)
+
 	_update_hud()
 	play_score_sound()  # one chime per settled die; multiple can overlap
 
 	# The round resolves itself: it ends the moment the target is reached,
 	# or the moment there is nothing left that could change the score.
 	_check_round_end()
+
+
+## The faces the dice are SHOWING right now — the hand is made of these.
+##
+## Only dice that are actually resting on the table count: a die in mid-air
+## is tumbling and its face is a lie, and a die under the cursor has been
+## picked up.
+func _table_faces() -> Array[int]:
+	var faces: Array[int] = []
+	for entry in _die_faces.values():
+		var die = entry["die"]
+		if not is_instance_valid(die):
+			continue
+		if not bool(die.call("is_resting")):
+			continue
+		faces.append(int(entry["face"]))
+	return faces
+
+
+## Recompute the hand and the score.
+##
+## The score is the dice's total times the BEST hand this round, and it
+## only ever goes up: a re-throw that breaks your hand does not take your
+## points away. That is what makes chasing a hand safe — you can only ever
+## gain by going for it.
+func _update_hand() -> void:
+	_hand = DiceHands.detect(_table_faces())
+	if DiceHands.tier(_hand) > DiceHands.tier(_best_hand):
+		_best_hand = _hand
+		_celebrate_hand(_hand)
+	var candidate := _sum_slot_best() * _hand_multiplier(_best_hand)
+	if candidate > _score:
+		_score = candidate
+		_animate_score_to(_score)
+
+
+## What a hand is worth, with the blind's bonus applied.
+##
+## A blind can add to every hand's multiplier ("your hands are worth one
+## more"), which is how a blind makes a specific hand the thing to build.
+func _hand_multiplier(hand: String) -> int:
+	var bonus := int(RunState.current_blind_rules().get("hand_mult_bonus", 0))
+	return DiceHands.mult(hand) + bonus + RunState.hand_mult_bonus()
+
+
+## The tier a blind demands, or -1 if it does not demand one.
+func _required_hand_tier() -> int:
+	return int(RunState.current_blind_rules().get("require_hand_tier", -1))
+
+
+## Has the table made the hand the blind demands?
+func _hand_requirement_met() -> bool:
+	var required := _required_hand_tier()
+	if required < 0:
+		return true
+	return DiceHands.tier(_best_hand) >= required
+
+
+## The hand went up: shout it, shower the table in gold, shake the room.
+func _celebrate_hand(hand: String) -> void:
+	var mult := _hand_multiplier(hand)
+	play_hand_sound()
+	# The HUD's hand line flashes, so the eye catches it even if the player
+	# is looking at the table.
+	if _hand_label:
+		_hand_label.modulate = Color(1.6, 1.5, 1.0)
+		var flash := create_tween()
+		flash.tween_property(_hand_label, "modulate", Color(1, 1, 1, 1), 0.5)
+	if _fx == null:
+		return
+	_fx.call("hand_up_fx", Vector3(0.7, 1.4, 0.0))
+	_fx.call("flash_cloth", _hand_colour(hand), 0.55)
+	_fx.call("shake", 0.22, 0.4)
+	var shout = _fx.call(
+		"shout", Vector3(0.7, 3.4, 0.0),
+		"%s  x%d" % [DiceHands.display_name(hand), mult],
+		_hand_colour(hand)
+	)
+	_fx.call("fade_out", shout, 0.8)
+
+
+## The colour a hand is shown in — the rarer the hand, the grander the
+## colour. The top of the ladder is gold, because gold is what Balatro
+## uses for the thing you are pleased about.
+func _hand_colour(hand: String) -> Color:
+	var tier := DiceHands.tier(hand)
+	if tier >= 6:
+		return UITheme.GOLD
+	if tier >= 4:
+		return UITheme.PURPLE
+	if tier >= 2:
+		return UITheme.BLUE
+	return UITheme.CREAM
+
+
+## The score rising off the die that scored it.
+func _popup_score(die, score: int) -> void:
+	if _fx == null or score <= 0:
+		return
+	var node := die as Node3D
+	if node == null:
+		return
+	var variant_id := str(die.get("variant_id"))
+	var accent: Color = DiceVariants.get_accent(variant_id)
+	_fx.call("popup", node.global_position, score, accent.lightened(0.15))
+
+
+## Animate the score counter up to its real value.
+##
+## A score that jumps from 30 to 90 tells you nothing about how good the
+## throw was. One that counts up does.
+func _animate_score_to(value: int) -> void:
+	if _score_tween != null and _score_tween.is_valid():
+		_score_tween.kill()
+	_score_tween = create_tween()
+	_score_tween.tween_method(
+		_set_displayed_score, float(_displayed_score), float(value), 0.45
+	).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _set_displayed_score(value: float) -> void:
+	_displayed_score = int(round(value))
+	if _total_label:
+		_total_label.text = "Score: %d / %d" % [_displayed_score, _target]
 
 
 # Sum of every slot's best landing — the round score.
@@ -614,9 +837,10 @@ func _sum_slot_best() -> int:
 
 # Refresh every score-related label.
 func _update_hud() -> void:
-	_total_label.text = "Score: %d / %d" % [_total_score, _target]
+	_total_label.text = "Score: %d / %d" % [_displayed_score, _target]
 	_last_label.text = _format_last_roll(_last_faces, _last_roll, _last_notes)
 	_breakdown_label.text = _format_breakdown()
+	_update_hand_labels()
 	_blind_label.text = _format_blind()
 	# The badge is the blind's KIND, and the kind is the blind's index in
 	# the level: every level holds three blinds in the order Small, Big,
@@ -628,6 +852,43 @@ func _update_hud() -> void:
 		)
 	_coins_label.text = str(RunState.coins)
 	_retries_label.text = "Re-throws left: %d" % _retries_left
+
+
+## The hand line and the multiplier badge.
+##
+## Three pieces of information, all of it the player's next decision:
+## what the dice are making, what that is worth, and what would be worth
+## more. A blind that demands a certain hand also gets a warning here, so
+## the player is never left wondering why the round will not end.
+func _update_hand_labels() -> void:
+	if _hand_label == null:
+		return
+	_hand_label.text = "HAND: %s" % DiceHands.display_name(_hand)
+	_hand_label.add_theme_color_override("font_color", _hand_colour(_hand))
+	if _mult_label:
+		_mult_label.text = "x%d" % _hand_multiplier(_best_hand)
+
+	var required := _required_hand_tier()
+	if required >= 0 and not _hand_requirement_met():
+		# This blind wants a specific hand. Say so, loudly, in the colour of
+		# something going wrong.
+		_hand_hint_label.text = "%s NEEDS %s" % [
+			RunState.current_blind_name(),
+			DiceHands.display_name(DiceHands.hand_for_tier(required)),
+		]
+		_hand_hint_label.add_theme_color_override("font_color", UITheme.RED.lightened(0.25))
+		return
+
+	var next_hand := DiceHands.next_hand(_best_hand)
+	if next_hand == "":
+		_hand_hint_label.text = "nothing beats this"
+		_hand_hint_label.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.1))
+		return
+	_hand_hint_label.text = "next: %s x%d" % [
+		DiceHands.display_name(next_hand),
+		_hand_multiplier(next_hand),
+	]
+	_hand_hint_label.add_theme_color_override("font_color", UITheme.DIM)
 
 
 ## The blind line: the level and blind you're on, and what the blind does
@@ -704,7 +965,10 @@ func _show_win_message(text: String = "CLEARED!") -> void:
 func _check_round_end() -> void:
 	if _round_over or _drag_in_progress:
 		return
-	if _total_score >= _target:
+	# The score has to be there AND, if the blind demands a hand, the hand
+	# has to be the right one. A blind that wants a full house does not
+	# care how many points you have.
+	if _score >= _target and _hand_requirement_met():
 		_end_round(true)
 	elif not _has_more_moves():
 		_end_round(false)
@@ -736,12 +1000,35 @@ func _end_round(cleared: bool) -> void:
 	_round_over = true
 	if cleared:
 		_show_win_message("CLEARED!")
+		_celebrate_clear()
 	else:
-		_show_win_message("SHORT BY %d" % (_target - _total_score))
+		_show_win_message("SHORT BY %d" % maxi(0, _target - _score))
+		_celebrate_fail()
 	# A beat, so the last die settles and the player sees the final number
 	# before the screen changes.
 	await get_tree().create_timer(1.2).timeout
 	_finish_round(cleared)
+
+
+## The blind is cleared: confetti, a fanfare, the room shakes, the table
+## flashes gold. This is the moment the player was playing for, so it gets
+## the loudest thing the game has.
+func _celebrate_clear() -> void:
+	play_fanfare()
+	if _fx == null:
+		return
+	_fx.call("confetti")
+	_fx.call("flash_cloth", UITheme.GOLD, 0.7)
+	_fx.call("shake", 0.35, 0.5)
+
+
+## The round fell short: a red flash over the table and a falling note.
+## No shake — the table is not excited.
+func _celebrate_fail() -> void:
+	play_fail_sound()
+	if _fx == null:
+		return
+	_fx.call("flash_cloth", UITheme.RED, 0.5)
 
 
 # Pay the player and send them to the shop.
@@ -759,14 +1046,17 @@ func _finish_round(cleared: bool) -> void:
 
 	# Capture the blind's identity BEFORE advancing, so the shop's report
 	# names the blind that was actually played.
-	RunState.last_round_score = _total_score
+	RunState.last_round_score = _score
 	RunState.last_round_target = _target
 	RunState.last_round_cleared = cleared
 	RunState.last_blind_name = RunState.current_blind_name()
 	RunState.last_level_name = RunState.current_level_name()
+	# The hand that won it, so the shop can name it: "cleared with a FULL
+	# HOUSE" is a better report than a number.
+	RunState.last_round_hand = _best_hand
 
 	if cleared:
-		payout = RunState.blind_payout(_total_score)
+		payout = RunState.blind_payout(_score)
 		RunState.advance_blind()
 	else:
 		# Missed it. You stay on the blind and you keep the coins you
@@ -806,10 +1096,48 @@ func play_score_sound() -> void:
 # signal in _spawn_die_for_inventory. Global cooldown (IMPACT_COOLDOWN_MS)
 # is the only dedup — multiple physical contacts within 70ms share one
 # sound. Keeps chaotic rolls musical instead of turning into drum solo.
-func _on_die_impact(_body: Node) -> void:
+#
+# The sparks ride the same cooldown: a burst of pixels where the die hit,
+# in the die's own colour.
+func _on_die_impact(_body: Node, die: RigidBody3D = null) -> void:
 	var now_ms := Time.get_ticks_msec()
 	if now_ms - _last_impact_time_ms < IMPACT_COOLDOWN_MS:
 		return
 	_last_impact_time_ms = now_ms
 	if _audio_impact and _audio_impact.stream:
 		_audio_impact.play()
+	if _fx != null and die != null and is_instance_valid(die):
+		var variant_id := str(die.get("variant_id"))
+		var accent: Color = DiceVariants.get_accent(variant_id)
+		_fx.call("burst", die.global_position, accent, 8, 3.0, 0.5)
+
+
+# The dice just made a better hand. A rising arpeggio — the sound of
+# something going RIGHT.
+func play_hand_sound() -> void:
+	if _audio_hand and _audio_hand.stream:
+		_audio_hand.play()
+
+
+# The blind is cleared.
+func play_fanfare() -> void:
+	if _audio_fanfare and _audio_fanfare.stream:
+		_audio_fanfare.play()
+
+
+# The round fell short.
+func play_fail_sound() -> void:
+	if _audio_fail and _audio_fail.stream:
+		_audio_fail.play()
+
+
+# Money changing hands.
+func play_coin() -> void:
+	if _audio_coin and _audio_coin.stream:
+		_audio_coin.play()
+
+
+# A new level: the room gets bigger.
+func play_ante_sound() -> void:
+	if _audio_ante and _audio_ante.stream:
+		_audio_ante.play()

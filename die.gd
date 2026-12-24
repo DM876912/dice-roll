@@ -303,6 +303,21 @@ func landing_count() -> int:
 	return _landing_scores.size()
 
 
+## Whether this die is SITTING on the table, showing a face the player can
+## read and count.
+##
+## This is what makes the hand work: the hand is made of the faces the dice
+## are SHOWING, so a die in mid-air — tumbling, or held under the cursor —
+## must not count. It has to have landed at least once (otherwise it has no
+## face the player has seen) and it has to be still.
+func is_resting() -> bool:
+	if _dragging:
+		return false
+	if _landing_scores.is_empty():
+		return false
+	return linear_velocity.length() < 0.4 and angular_velocity.length() < 0.4
+
+
 # Whether this die still has a landing to give. A locked die is done.
 func can_land() -> bool:
 	return _landing_scores.size() < max_landings

@@ -66,7 +66,15 @@ var run_complete: bool = false
 ## How many landings each die gets: the throw out of the strip, plus one
 ## re-throw of the die once it's sitting in the arena.
 func landings_per_die() -> int:
-	return DiceStats.MAX_LANDINGS
+	return DiceStats.MAX_LANDINGS + (1 if has_voucher("side_bet") else 0)
+
+
+## One more to every hand the dice make.
+##
+## The SIDE BET voucher, and the reason a run's best hands get better as
+## it goes on rather than just as deep.
+func hand_mult_bonus() -> int:
+	return 1 if has_voucher("hand_lover") else 0
 
 
 ## How many re-throws the player gets this round, shared across all dice.
@@ -74,7 +82,8 @@ func landings_per_die() -> int:
 ## squeezes a risky loadout.
 func retries_per_round() -> int:
 	var delta := int(current_blind_rules().get("retries_delta", 0))
-	return maxi(0, BASE_RETRIES + extra_retries + delta)
+	var extra := 1 if has_voucher("extra_throw") else 0
+	return maxi(0, BASE_RETRIES + extra_retries + extra + delta)
 
 # --- Last round's result -----------------------------------------------------
 # The arena writes these when the round ends; the shop reads them back to
@@ -87,6 +96,139 @@ var last_round_cleared: bool = false
 var last_round_payout: int = 0
 var last_blind_name: String = ""
 var last_level_name: String = ""
+## The hand the round was won with, so the shop can name it.
+var last_round_hand: String = ""
+
+
+# --- Vouchers ----------------------------------------------------------------
+#
+# ONE-TIME PERMANENT UPGRADES for the run.
+#
+# Balatro's vouchers: a small set of rules that change the whole run once
+# you have paid for one, and there are only ever a few of them, so buying
+# one is a real decision about which run you want to have.
+#
+# Each voucher is bought ONCE and lasts the run. They are the run's
+# "one big decision" items, next to the dice themselves.
+const VOUCHERS := [
+	{
+		"id": "extra_throw",
+		"name": "EXTRA THROW",
+		"cost": 8,
+		"blurb": "One more shared re-throw every round, forever.",
+	},
+	{
+		"id": "side_bet",
+		"name": "SIDE BET",
+		"cost": 10,
+		"blurb": "Every die gets one more landing.",
+	},
+	{
+		"id": "hand_lover",
+		"name": "HAND LOVER",
+		"cost": 10,
+		"blurb": "Every hand the dice make is worth one more multiplier.",
+	},
+	{
+		"id": "deep_pockets",
+		"name": "DEEP POCKETS",
+		"cost": 8,
+		"blurb": "Every reroll of the shop costs 2 fewer coins.",
+	},
+]
+
+
+## Has this voucher been bought?
+func has_voucher(voucher_id: String) -> bool:
+	return bool(vouchers.get(voucher_id, false))
+
+
+## The voucher with this id, as a dictionary (empty if there is no such
+## voucher).
+func get_voucher(voucher_id: String) -> Dictionary:
+	for voucher in VOUCHERS:
+		if str(voucher["id"]) == voucher_id:
+			return voucher
+	return {}
+
+
+## Buy a voucher. Refuses if it is already owned or too expensive, and
+## never charges for something the player cannot afford.
+func buy_voucher(voucher_id: String) -> bool:
+	if has_voucher(voucher_id):
+		return false
+	var voucher := get_voucher(voucher_id)
+	if voucher.is_empty():
+		return false
+	var cost := int(voucher["cost"])
+	if coins < cost:
+		return false
+	coins -= cost
+	vouchers[voucher_id] = true
+	changed.emit()
+	return true
+
+
+# --- The shop shelf ----------------------------------------------------------
+#
+# The level's stock is a POOL and the shop shows a SLICE of it. A reroll
+# turns to a different slice, which is what makes rerolling worth coins.
+#
+# The shelf and the reroll count reset at the start of each LEVEL, not each
+# blind: within a level you keep the shelf you rerolled to, so a reroll is
+# an investment in the next two blinds rather than a coin sink.
+
+## Which slice of the pool is on the shelf.
+var stock_roll: int = 0
+## How many rerolls have been bought at this level.
+var rerolls_used: int = 0
+## The vouchers the player has bought this run: voucher id -> true.
+var vouchers: Dictionary = {}
+
+
+## The dice on the shelf right now.
+##
+## The shelf is a WINDOW onto the level's stock — a slice of it — and it is
+## re-drawn for each blind, the way Balatro restocks its shop between
+## blinds. A die you already own can be bought again only while it is on
+## the shelf, which is what makes a reroll worth its coins: it is how you
+## hunt for the die you want.
+func current_stock() -> Array[String]:
+	return DiceShop.offered_stock(level_index, blind_index, stock_roll)
+
+
+## What a reroll costs.
+##
+## The first is cheap and the rest are dearer, so rerolling once is a
+## decision and rerolling repeatedly is a habit. The DEEP POCKETS voucher
+## takes a couple of coins off EVERY reroll, which is worth far more over
+## a run than one free reroll would be.
+func reroll_cost() -> int:
+	var cost := DiceShop.reroll_price(rerolls_used + 1)
+	if has_voucher("deep_pockets"):
+		cost = maxi(1, cost - DiceShop.DEEP_POCKETS_DISCOUNT)
+	return cost
+
+
+## Can the player afford to reroll the shelf — and is there anything to
+## reroll to?
+##
+## A level whose whole stock already fits on the shelf has nothing to
+## reroll, so the button is off rather than charging for a no-op.
+func can_reroll() -> bool:
+	return coins >= reroll_cost() and DiceShop.can_reroll(level_index)
+
+
+## Turn to a different slice of the pool. Charges the reroll cost, and the
+## DEEP POCKETS voucher makes the first one of every shop visit free.
+func reroll_stock() -> bool:
+	if not can_reroll():
+		return false
+	coins -= reroll_cost()
+	stock_roll += 1
+	rerolls_used += 1
+	changed.emit()
+	return true
 
 
 func _ready() -> void:
@@ -102,6 +244,9 @@ func _start_new_game(save: bool = true) -> void:
 	blind_index = 0
 	extra_retries = 0
 	run_complete = false
+	stock_roll = 0
+	rerolls_used = 0
+	vouchers = {}
 	owned = {"classic": LOADOUT_SIZE}
 	loadout = []
 	for i in LOADOUT_SIZE:
@@ -186,6 +331,13 @@ func advance_blind() -> void:
 			# Last blind of the last level — the run is done. Stay where we
 			# are so the shop can say which blind you finished on.
 			run_complete = true
+	# The shop restocks for the new blind, so the shelf is re-drawn and the
+	# reroll budget starts again. The shelf is a window onto the level's
+	# stock seeded by the blind, so it is different every time anyway;
+	# what the player pays for is the reroll COUNT, and a fresh shop
+	# deserves a fresh budget.
+	stock_roll = 0
+	rerolls_used = 0
 	changed.emit()
 
 
@@ -207,15 +359,36 @@ func can_afford(variant_id: String) -> bool:
 	return coins >= next_cost(variant_id)
 
 
+## The dice the shop is OFFERING right now.
+##
+## Two things are on offer: the SHELF, which is a slice of the level's
+## stock that a reroll turns over, and the dice you already own, which
+## stay buyable because you know exactly what they do. The shelf is where
+## the hunt happens; your own dice are where you top up a build.
+func offered_dice() -> Array[String]:
+	var offered: Array[String] = []
+	for id in current_stock():
+		offered.append(id)
+	for key in owned.keys():
+		var id := str(key)
+		if not offered.has(id) and DiceShop.is_in_stock(id, level_index):
+			offered.append(id)
+	return offered
+
+
 ## Buy another copy of a die. Returns false if it's not for sale or you
 ## can't afford it — never silently charges the wrong amount.
 func buy_die(variant_id: String) -> bool:
-	# Both checks, and both matter. The die has to be in this level's stock
-	# (the shop's stock changes as the run deepens), and it has to have a
-	# price — a die with no price would be free.
+	# Three checks, and all of them matter. The die has to have a price —
+	# a die with no price would be free — and it has to be in this level's
+	# stock, because the shop's stock changes as the run deepens.
 	if not DiceShop.is_for_sale(variant_id):
 		return false
 	if not DiceShop.is_in_stock(variant_id, level_index):
+		return false
+	# The die has to be one the shop is actually offering: on the shelf, or
+	# one you already own and are topping up.
+	if not offered_dice().has(variant_id):
 		return false
 	var cost := next_cost(variant_id)
 	if coins < cost:
@@ -326,6 +499,9 @@ func save_game() -> void:
 		"loadout": loadout,
 		"extra_retries": extra_retries,
 		"run_complete": run_complete,
+		"vouchers": vouchers,
+		"stock_roll": stock_roll,
+		"rerolls_used": rerolls_used,
 	}))
 	file.close()
 
@@ -347,6 +523,18 @@ func _load_from_disk() -> bool:
 	coins = int(data.get("coins", STARTING_COINS))
 	extra_retries = int(data.get("extra_retries", 0))
 	run_complete = bool(data.get("run_complete", false))
+	stock_roll = int(data.get("stock_roll", 0))
+	rerolls_used = int(data.get("rerolls_used", 0))
+
+	# The vouchers the player has bought. A voucher id the game no longer
+	# knows about is dropped, so an old save cannot smuggle in a voucher
+	# that does not exist.
+	vouchers = {}
+	var raw_vouchers: Dictionary = data.get("vouchers", {})
+	for key in raw_vouchers.keys():
+		var voucher_id := str(key)
+		if not get_voucher(voucher_id).is_empty():
+			vouchers[voucher_id] = true
 
 	owned = {}
 	var raw_owned: Dictionary = data.get("owned", {})

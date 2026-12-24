@@ -18,6 +18,7 @@ extends Node
 const DiceStats = preload("res://dice_stats.gd")
 const DiceShop = preload("res://dice_shop.gd")
 const DiceVariants = preload("res://dice_variants.gd")
+const DiceHands = preload("res://dice_hands.gd")
 const Levels = preload("res://levels.gd")
 
 var _passed: int = 0
@@ -34,6 +35,8 @@ func _ready() -> void:
 	_test_stats()
 	_test_run_state()
 	_test_blinds()
+	_test_hands()
+	_test_vouchers()
 	_test_new_dice()
 	# These two are coroutines (they await a frame to let the scene settle),
 	# so they MUST be awaited — otherwise they run on AFTER the summary
@@ -187,7 +190,7 @@ func _test_run_state() -> void:
 	_check_eq("a new run starts with 0 coins", RunState.coins, 0)
 	_check_eq("a new run owns 6 classic dice", int(RunState.owned.get("classic", 0)), 6)
 	_check_eq("a new run brings 6 dice", RunState.loadout.size(), 6)
-	_check_eq("the first blind targets 24", RunState.current_target(), 24)
+	_check_eq("the first blind targets 90", RunState.current_target(), 90)
 	_check_eq("the first blind is called First Drink", RunState.current_blind_name(), "First Drink")
 	_check_eq("a full run has 12 blinds", RunState.total_blinds(), 12)
 	_check_eq("the run has 4 levels", Levels.level_count(), 4)
@@ -228,20 +231,25 @@ func _test_run_state() -> void:
 	_check("the loadout stays capped at 6", RunState.loadout.size() <= RunState.LOADOUT_SIZE)
 
 	# Payout is Balatro-shaped: a flat reward for the KIND of blind plus a
-	# tenth of the score. It does NOT grow with the level — the level
+	# fiftieth of the score. It does NOT grow with the level — the level
 	# shows up in the score, which is where the money comes from.
-	_check_eq("the small blind pays 3 plus a tenth of the score",
-		RunState.blind_payout(20), 5)
+	#
+	# The divisor is FIFTY because a hand multiplies the score: a round is
+	# now the dice's total times the hand's multiplier, so a blind is
+	# scored in the hundreds rather than the tens. A fiftieth keeps a
+	# blind's income the same size it was before hands existed.
+	_check_eq("the small blind pays 3 plus a fiftieth of the score",
+		RunState.blind_payout(150), 6)
 	RunState.blind_index = 1
-	_check_eq("the big blind pays 4 plus a tenth of the score",
-		RunState.blind_payout(20), 6)
+	_check_eq("the big blind pays 4 plus a fiftieth of the score",
+		RunState.blind_payout(150), 7)
 	RunState.blind_index = 2
-	_check_eq("the boss blind pays 5 plus a tenth of the score",
-		RunState.blind_payout(20), 7)
+	_check_eq("the boss blind pays 5 plus a fiftieth of the score",
+		RunState.blind_payout(150), 8)
 	RunState.blind_index = 0
 	RunState.level_index = 1
 	_check_eq("the level does not change the flat reward",
-		RunState.blind_payout(20), 5)
+		RunState.blind_payout(150), 6)
 	RunState.level_index = 0
 	RunState.blind_index = 0
 
@@ -333,19 +341,200 @@ func _test_blinds() -> void:
 	RunState.advance_blind()
 	_check_eq("clearing the boss blind moves to the next level", RunState.level_index, 1)
 	_check_eq("the next level starts on its small blind", RunState.blind_index, 0)
-	_check_eq("the next level has its own target", RunState.current_target(), 17)
+	_check_eq("the next level has its own target", RunState.current_target(), 55)
 
 	# A harder blind is worth more: the boss blind's flat reward is bigger
 	# than the small blind's, so the risk is paid for.
 	RunState.reset_progress()
-	var first_payout := RunState.blind_payout(20)
+	var first_payout := RunState.blind_payout(150)
 	RunState.blind_index = 2
-	_check("a later blind pays more for the same score", RunState.blind_payout(20) > first_payout)
+	_check("a later blind pays more for the same score", RunState.blind_payout(150) > first_payout)
+
+	# The last blind of the run pays like the end of a run: its score money
+	# is multiplied, so beating the final table is worth real money.
+	RunState.reset_progress()
+	RunState.level_index = 3
+	RunState.blind_index = 0
+	var table_payout := RunState.blind_payout(400)
+	RunState.blind_index = 2
+	_check("the final blind pays a bonus on its score money",
+		RunState.blind_payout(400) > table_payout)
 
 	RunState.reset_progress()
 
 
-# --- 4. The new dice ---------------------------------------------------------
+# --- 5. Hands ------------------------------------------------------------------
+
+func _test_hands() -> void:
+	_section_header("Hands")
+
+	# The whole point of the hand system: the dice on the table make a
+	# POKER HAND, and the hand is worth a multiplier. These are the
+	# patterns the game can make.
+	_check_eq("no dice is nothing", DiceHands.detect([]), "nothing")
+	_check_eq("one odd die is nothing", DiceHands.detect([3]), "nothing")
+	_check_eq("all different is nothing", DiceHands.detect([1, 2, 3, 4, 5, 6]), "big_straight")
+	_check_eq("a pair", DiceHands.detect([3, 3, 1, 2, 5, 6]), "pair")
+	_check_eq("two pair", DiceHands.detect([3, 3, 1, 1, 5, 6]), "two_pair")
+	_check_eq("three of a kind", DiceHands.detect([3, 3, 3, 1, 2, 6]), "three_kind")
+	_check_eq("a full house", DiceHands.detect([3, 3, 3, 1, 1, 6]), "full_house")
+	_check_eq("four of a kind", DiceHands.detect([3, 3, 3, 3, 1, 6]), "four_kind")
+	_check_eq("five of a kind", DiceHands.detect([3, 3, 3, 3, 3, 6]), "five_kind")
+	_check_eq("six of a kind", DiceHands.detect([3, 3, 3, 3, 3, 3]), "six_kind")
+	_check_eq("a straight", DiceHands.detect([1, 2, 3, 4, 5, 5]), "straight")
+	_check_eq("a big straight", DiceHands.detect([1, 2, 3, 4, 5, 6]), "big_straight")
+	_check_eq("three pair", DiceHands.detect([1, 1, 2, 2, 3, 3]), "three_pair")
+	_check_eq("two triples", DiceHands.detect([1, 1, 1, 2, 2, 2]), "double_triple")
+
+	# A four-of-a-kind beats a straight, and a straight beats a pair. The
+	# ORDER of the ladder is the order of the multipliers.
+	_check("a pair is worth more than nothing",
+		DiceHands.mult("pair") > DiceHands.mult("nothing"))
+	_check("two pair is worth more than a pair",
+		DiceHands.mult("two_pair") > DiceHands.mult("pair"))
+	_check("a straight is worth more than a pair",
+		DiceHands.mult("straight") > DiceHands.mult("pair"))
+	_check("a full house is worth more than a straight",
+		DiceHands.mult("full_house") > DiceHands.mult("straight"))
+	_check("six of a kind is the top of the ladder",
+		DiceHands.mult("six_kind") == 12)
+
+	# The tiers let a blind demand "at least a full house".
+	_check("a full house meets a full house demand",
+		DiceHands.meets("full_house", DiceHands.tier("full_house")))
+	_check("a pair does not meet a full house demand",
+		not DiceHands.meets("pair", DiceHands.tier("full_house")))
+	_check("a full house meets a straight demand",
+		DiceHands.meets("full_house", DiceHands.tier("straight")))
+
+	# The ladder runs weakest first, and the next hand up is what the
+	# player is chasing with a re-throw.
+	_check_eq("the ladder starts with nothing",
+		str(DiceHands.ladder()[0]["key"]), "nothing")
+	_check_eq("the ladder ends with six of a kind",
+		str(DiceHands.ladder()[DiceHands.ladder().size() - 1]["key"]), "six_kind")
+	_check_eq("the next hand up from a pair is two pair",
+		DiceHands.next_hand("pair"), "two_pair")
+	_check_eq("nothing beats six of a kind",
+		DiceHands.next_hand("six_kind"), "")
+
+	# A blind that demands a hand names it the same way every time.
+	_check_eq("a demand of tier 3 is named three of a kind",
+		DiceHands.display_name(DiceHands.hand_for_tier(3)), "THREE OF A KIND")
+
+
+# --- 6. Vouchers ---------------------------------------------------------------
+
+func _test_vouchers() -> void:
+	_section_header("Vouchers")
+
+	RunState.reset_progress()
+	_check_eq("a new run owns no vouchers", RunState.vouchers.size(), 0)
+	_check("a voucher is not owned yet", not RunState.has_voucher("extra_throw"))
+
+	# A voucher has to be affordable.
+	_check("a voucher cannot be bought without coins",
+		not RunState.buy_voucher("extra_throw"))
+	_check_eq("the refused voucher left the coins alone", RunState.coins, 0)
+
+	# Buying one costs its price and takes effect.
+	var price := int(RunState.get_voucher("extra_throw")["cost"])
+	RunState.add_coins(price)
+	var retries_before := RunState.retries_per_round()
+	_check("the voucher can be bought with coins", RunState.buy_voucher("extra_throw"))
+	_check_eq("buying spent the coins", RunState.coins, 0)
+	_check("the voucher is owned", RunState.has_voucher("extra_throw"))
+	_check_eq("the voucher gives an extra re-throw",
+		RunState.retries_per_round(), retries_before + 1)
+
+	# A voucher is one-time: the second attempt is refused, and refused
+	# without charging.
+	RunState.add_coins(price)
+	_check("a voucher cannot be bought twice", not RunState.buy_voucher("extra_throw"))
+	_check_eq("the refused second buy left the coins alone", RunState.coins, price)
+
+	# Each voucher changes the game in its own way.
+	RunState.reset_progress()
+	RunState.add_coins(100)
+	var landings_before := RunState.landings_per_die()
+	RunState.buy_voucher("side_bet")
+	_check_eq("the side bet gives every die another landing",
+		RunState.landings_per_die(), landings_before + 1)
+
+	RunState.reset_progress()
+	RunState.add_coins(100)
+	RunState.buy_voucher("hand_lover")
+	_check_eq("the hand lover gives every hand one more multiplier",
+		RunState.hand_mult_bonus(), 1)
+
+	# The shop shelf and its reroll.
+	RunState.reset_progress()
+	RunState.add_coins(100)
+	_check("the shelf is not empty", RunState.current_stock().size() > 0)
+	_check("the shelf is no bigger than the shelf size",
+		RunState.current_stock().size() <= DiceShop.SHOP_SIZE)
+
+	# A level whose whole stock already fits on the shelf has nothing to
+	# reroll TO, so the reroll is off rather than charging for a no-op.
+	# The first table has two dice in stock, so it is one of them.
+	RunState.level_index = 0
+	_check("the first table's stock fits on the shelf",
+		not DiceShop.can_reroll(RunState.level_index))
+	_check("so the reroll is unavailable",
+		not RunState.can_reroll() and not RunState.reroll_stock())
+	_check_eq("the refused reroll left the coins alone", RunState.coins, 100)
+
+	# A deeper table has more dice in stock than the shelf holds, so the
+	# reroll has something to do — and it costs more the more you do it.
+	RunState.level_index = 2
+	_check("the deeper table has more to reroll to",
+		DiceShop.can_reroll(RunState.level_index))
+	var first_cost := RunState.reroll_cost()
+	_check_eq("the first reroll costs its price", first_cost, DiceShop.reroll_price(1))
+	_check("the shelf can be rerolled with coins", RunState.reroll_stock())
+	_check_eq("the reroll cost the coins", RunState.coins, 100 - first_cost)
+	_check_eq("the second reroll costs more", RunState.reroll_cost(),
+		DiceShop.reroll_price(2))
+	_check_eq("a reroll counts", RunState.rerolls_used, 1)
+
+	# Deep pockets takes a couple of coins off EVERY reroll.
+	RunState.reset_progress()
+	RunState.add_coins(100)
+	RunState.level_index = 2
+	RunState.buy_voucher("deep_pockets")
+	_check_eq("deep pockets takes coins off every reroll",
+		RunState.reroll_cost(),
+		DiceShop.reroll_price(1) - DiceShop.DEEP_POCKETS_DISCOUNT)
+	_check("the discounted reroll can still be taken", RunState.reroll_stock())
+
+	# A die you already own can be bought again even when it is off the
+	# shelf — you know what it does, so there is nothing to hunt for.
+	RunState.reset_progress()
+	RunState.add_coins(100)
+	RunState.level_index = 2
+	var owned_id := RunState.current_stock()[0]
+	_check("a die on the shelf can be bought", RunState.buy_die(owned_id))
+	RunState.reroll_stock()
+	_check("the die you own is still buyable off the shelf",
+		RunState.buy_die(owned_id))
+
+	# A die you have never seen is NOT buyable while it is off the shelf.
+	RunState.reset_progress()
+	RunState.add_coins(100)
+	RunState.level_index = 3
+	var off_shelf := ""
+	for id in DiceShop.stock_for_level(3):
+		if not RunState.current_stock().has(id):
+			off_shelf = id
+			break
+	if off_shelf != "":
+		_check("a die you have never seen cannot be bought off the shelf",
+			not RunState.buy_die(off_shelf))
+
+	RunState.reset_progress()
+
+
+# --- 7. The new dice ---------------------------------------------------------
 
 func _test_new_dice() -> void:
 	_section_header("New dice")

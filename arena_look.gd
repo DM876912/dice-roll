@@ -392,6 +392,31 @@ func _find_key_light() -> DirectionalLight3D:
 	return null
 
 
+## Flash the cloth.
+##
+## The table reacts to the news along with everything else: when the dice
+## make a better hand, the cloth pulses in the hand's colour. The felt's
+## material has no emission of its own, so this switches it on for a moment
+## and fades it back out.
+##
+## Called by arena_fx.gd, which owns the timing of the game's flourishes.
+func flash_cloth(colour: Color, energy: float = 0.45) -> void:
+	var felt := get_node_or_null("Felt") as MeshInstance3D
+	if felt == null:
+		return
+	var mat := felt.material_override as StandardMaterial3D
+	if mat == null:
+		return
+	mat.emission_enabled = true
+	mat.emission = colour
+	mat.emission_energy_multiplier = 0.0
+	var tween := create_tween()
+	tween.tween_property(mat, "emission_energy_multiplier", energy, 0.10) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(mat, "emission_energy_multiplier", 0.0, 0.55) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+
+
 # --------------------------------------------------------------------------
 # The walls go light grey, the floor slab takes the table's darkest tone
 # --------------------------------------------------------------------------

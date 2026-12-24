@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bshoplower001"]
+
+[ext_resource type="Script" path="res://tools/shot_shop_lower.gd" id="1_lower"]
+
+[node name="ShotShopLower" type="Node"]
+script = ExtResource("1_lower")

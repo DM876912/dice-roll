@@ -14,6 +14,7 @@ extends Control
 const DiceShop = preload("res://dice_shop.gd")
 const DiceStats = preload("res://dice_stats.gd")
 const DiceVariants = preload("res://dice_variants.gd")
+const DiceHands = preload("res://dice_hands.gd")
 const DieCard = preload("res://die_card.gd")
 const UITheme = preload("res://ui_theme.gd")
 
@@ -42,6 +43,13 @@ var _collection_box: VBoxContainer
 var _loadout_box: VBoxContainer
 var _loadout_summary: Label
 var _start_btn: Button
+## The reroll button in the FOR SALE header. Kept so its price and its
+## enabled state can be refreshed without rebuilding the whole shop.
+var _reroll_btn: Button
+## The voucher rows, rebuilt on every refresh.
+var _voucher_box: VBoxContainer
+## The one-line hand ladder, so the player can see what they are aiming at.
+var _hands_label: Label
 ## The badge beside the "next blind" line. Swapped for the small/big/boss
 ## artwork depending on which kind of blind is coming.
 var _blind_badge: TextureRect
@@ -144,8 +152,15 @@ func _build_shop() -> void:
 	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(columns)
 
-	# Column 1 — the catalog.
-	var catalog_panel := _make_section_panel("FOR SALE", "blue")
+	# Column 1 — the catalog, with the reroll button in its header.
+	var reroll_btn := Button.new()
+	_reroll_btn = reroll_btn
+	reroll_btn.text = "REROLL"
+	reroll_btn.custom_minimum_size = Vector2(112, 30)
+	UITheme.style_button(reroll_btn, "gold", 13)
+	reroll_btn.tooltip_text = "Turn to a different shelf of dice"
+	reroll_btn.pressed.connect(_on_reroll)
+	var catalog_panel := _make_section_panel("FOR SALE", "blue", reroll_btn)
 	columns.add_child(catalog_panel)
 	_catalog_box = VBoxContainer.new()
 	_catalog_box.add_theme_constant_override("separation", 8)
@@ -201,7 +216,8 @@ func _build_shop() -> void:
 
 # --- Section panel helper -----------------------------------------------------
 
-func _make_section_panel(title_text: String, kind: String = "blue") -> PanelContainer:
+func _make_section_panel(title_text: String, kind: String = "blue",
+		header_extra: Control = null) -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(COLUMN_WIDTH, 0)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -217,8 +233,15 @@ func _make_section_panel(title_text: String, kind: String = "blue") -> PanelCont
 	# accent on a saturated panel is unreadable.
 	var header := PanelContainer.new()
 	header.add_theme_stylebox_override("panel", UITheme.panel(kind, 8))
+	# The header can hold a control next to the title — the FOR SALE
+	# section puts the reroll button there.
+	var header_row := HBoxContainer.new()
+	header_row.add_theme_constant_override("separation", 12)
 	var title := UITheme.make_label(title_text, 18, UITheme.CREAM, true)
-	header.add_child(title)
+	header_row.add_child(title)
+	if header_extra != null:
+		header_row.add_child(header_extra)
+	header.add_child(header_row)
 	vbox.add_child(header)
 
 	_section_content = vbox
@@ -243,6 +266,75 @@ func _refresh() -> void:
 	_refresh_catalog()
 	_refresh_collection()
 	_refresh_loadout()
+	_refresh_reroll()
+	_refresh_vouchers()
+	_refresh_hands()
+
+
+## The reroll button: what it costs and whether it is affordable.
+func _refresh_reroll() -> void:
+	if _reroll_btn == null:
+		return
+	var cost := RunState.reroll_cost()
+	_reroll_btn.text = "REROLL %d" % cost
+	_reroll_btn.disabled = not RunState.can_reroll()
+	_reroll_btn.tooltip_text = (
+		"The first reroll of each level is free with DEEP POCKETS."
+		if cost == 0 else "Turn to a different shelf of dice."
+	)
+
+
+## The voucher rows, rebuilt every refresh.
+func _refresh_vouchers() -> void:
+	if _voucher_box == null:
+		return
+	for child in _voucher_box.get_children():
+		child.queue_free()
+	for voucher in RunState.VOUCHERS:
+		_voucher_box.add_child(_make_voucher_row(voucher))
+
+
+func _make_voucher_row(voucher: Dictionary) -> Control:
+	var voucher_id := str(voucher["id"])
+	var owned := RunState.has_voucher(voucher_id)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+
+	var name_label := UITheme.make_label(
+		str(voucher["name"]), 16,
+		UITheme.CREAM if owned else UITheme.GOLD, true
+	)
+	name_label.custom_minimum_size = Vector2(150, 0)
+	row.add_child(name_label)
+
+	var blurb := UITheme.make_label(str(voucher["blurb"]), 13, UITheme.DIM)
+	blurb.custom_minimum_size = Vector2(320, 0)
+	row.add_child(blurb)
+
+	var buy_btn := Button.new()
+	buy_btn.custom_minimum_size = Vector2(96, 32)
+	if owned:
+		buy_btn.text = "OWNED"
+		buy_btn.disabled = true
+	else:
+		var cost := int(voucher["cost"])
+		buy_btn.text = "%d" % cost
+		buy_btn.disabled = RunState.coins < cost
+		buy_btn.tooltip_text = str(voucher["blurb"])
+		buy_btn.pressed.connect(_on_buy_voucher.bind(voucher_id))
+	UITheme.style_button(buy_btn, "gold", 14)
+	row.add_child(buy_btn)
+	return row
+
+
+## The hand ladder, on one line.
+func _refresh_hands() -> void:
+	if _hands_label == null:
+		return
+	var parts: Array[String] = []
+	for entry in DiceHands.ladder():
+		parts.append("%s x%d" % [str(entry["name"]), int(entry["mult"])])
+	_hands_label.text = "THE HANDS — what your dice are worth:   " + "   ·   ".join(parts)
 
 
 ## The "what's next" line. Without the blind's rule in front of the player,
@@ -278,10 +370,14 @@ func _refresh_result() -> void:
 		return
 	var cleared := RunState.last_round_cleared
 	if cleared:
-		_result_label.text = "Cleared %s: %d / %d   (+%d coins)" % [
+		# Name the hand it was won with: "cleared with a FULL HOUSE" is a
+		# better report than a number on its own.
+		var hand_name := DiceHands.display_name(RunState.last_round_hand)
+		_result_label.text = "Cleared %s: %d / %d   (%s)   (+%d coins)" % [
 			RunState.last_blind_name,
 			RunState.last_round_score,
 			RunState.last_round_target,
+			hand_name,
 			RunState.last_round_payout,
 		]
 		_result_label.add_theme_color_override("font_color", UITheme.GREEN.lightened(0.25))
@@ -297,7 +393,9 @@ func _refresh_catalog() -> void:
 	for child in _catalog_box.get_children():
 		child.queue_free()
 
-	for variant_id in DiceShop.stock_for_level(RunState.level_index):
+	# The shelf, not the whole pool: a reroll turns to a different slice of
+	# the level's dice, so what is on sale is a decision.
+	for variant_id in RunState.current_stock():
 		_catalog_box.add_child(_make_catalog_row(variant_id))
 
 
@@ -439,6 +537,25 @@ func _make_collection_row(variant_id: String) -> Control:
 	row.add_child(add_btn)
 	DieCard.attach(add_btn, _die_card, variant_id)
 
+	# Buying MORE of a die you already own.
+	#
+	# The shelf is where you find NEW dice — that is what the reroll is
+	# for. Topping up a die you already have is a different act, and it
+	# lives here in your collection rather than on the shop shelf, because
+	# you already know what it does.
+	if DiceShop.is_for_sale(variant_id) \
+			and DiceShop.is_in_stock(variant_id, RunState.level_index):
+		var cost := RunState.next_cost(variant_id)
+		var buy_btn := Button.new()
+		buy_btn.text = "BUY %d" % cost
+		buy_btn.custom_minimum_size = Vector2(92, 32)
+		UITheme.style_button(buy_btn, "gold", 13)
+		buy_btn.disabled = RunState.coins < cost
+		buy_btn.tooltip_text = "Buy another %s" % DiceVariants.get_display_name(variant_id)
+		buy_btn.pressed.connect(_on_buy.bind(variant_id))
+		row.add_child(buy_btn)
+		DieCard.attach(buy_btn, _die_card, variant_id)
+
 	return _wrap_row(row, variant_id)
 
 
@@ -535,6 +652,29 @@ func _build_upgrades(panel: PanelContainer) -> void:
 	buy_btn.pressed.connect(_on_buy_refined_hands)
 	row.add_child(buy_btn)
 
+	# --- Vouchers ------------------------------------------------------------
+	# One-time permanent upgrades for the run. Balatro's vouchers: a short
+	# list of rules that change everything, bought once and kept for the
+	# rest of the run, so buying one is a decision about which run you
+	# want to have.
+	var voucher_header := PanelContainer.new()
+	voucher_header.add_theme_stylebox_override("panel", UITheme.panel("purple", 8))
+	var voucher_title := UITheme.make_label(
+		"VOUCHERS — ONE-TIME, FOR THE WHOLE RUN", 16, UITheme.CREAM, true
+	)
+	voucher_header.add_child(voucher_title)
+	vbox.add_child(voucher_header)
+
+	_voucher_box = VBoxContainer.new()
+	_voucher_box.add_theme_constant_override("separation", 6)
+	vbox.add_child(_voucher_box)
+
+	# The hand ladder, in one line. The arena shows the NEXT hand up, so
+	# this is the whole list — what every pattern of dice is worth.
+	_hands_label = UITheme.make_label("", 13, UITheme.DIM)
+	_hands_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_hands_label)
+
 
 # --- Handlers ------------------------------------------------------------------
 
@@ -546,6 +686,20 @@ func _on_buy(variant_id: String) -> void:
 
 func _on_buy_refined_hands() -> void:
 	if RunState.buy_refined_hands():
+		RunState.save_game()
+	_refresh()
+
+
+## Turn to a different shelf of dice.
+func _on_reroll() -> void:
+	if RunState.reroll_stock():
+		RunState.save_game()
+	_refresh()
+
+
+## Buy a voucher — a one-time permanent upgrade for the run.
+func _on_buy_voucher(voucher_id: String) -> void:
+	if RunState.buy_voucher(voucher_id):
 		RunState.save_game()
 	_refresh()
 

@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://world.gd" id="1_world"]
 [ext_resource type="Script" path="res://arena_look.gd" id="2_look"]
+[ext_resource type="Script" path="res://arena_fx.gd" id="3_fx"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gsf2p"]
 sky_top_color = Color(0.0156863, 0.0156863, 0.0392157, 1)
@@ -72,3 +73,6 @@ size = Vector3(1, 14, 21.1)
 
 [node name="ArenaLook" type="Node3D" parent="."]
 script = ExtResource("2_look")
+
+[node name="ArenaFX" type="Node3D" parent="."]
+script = ExtResource("3_fx")
