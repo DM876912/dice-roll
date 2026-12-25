@@ -14,7 +14,7 @@ Open the project in Godot 4.7+ (Jolt Physics, Forward+ renderer) and press **F5*
 godot --headless res://tests/test_economy.tscn
 ```
 
-233 assertions across the stat layer, the run state, the arena's scoring and the shop. Exits non-zero on failure.
+289 assertions across the stat layer, the run state, the arena's scoring, the hands and the shop. Exits non-zero on failure.
 
 ## Controls
 
@@ -37,7 +37,9 @@ godot --headless res://tests/test_economy.tscn
 
 This is the part that makes it a game rather than a toy.
 
-**A round.** Each round has a **target**, set by the blind you are up against. A run is four levels of three blinds each (Small, Big, Boss), and the targets climb from 24 in the Rookie Table to the high 70s at THE HOUSE. Throw your dice until you hit the target, then end the round.
+**A round.** Each round has a **target**, set by the blind you are up against. A run is four levels of three blinds each (Small, Big, Boss), and the targets climb from 90 in the Rookie Table to 410 at THE HOUSE. Throw your dice until you hit the target, then end the round.
+
+**The dice make a hand, and the hand is what multiplies.** The faces showing on the table are read as a poker hand: a pair, two pair, a full house, six of a kind. That hand's multiplier (x2 for a pair up to x12 for six of a kind) multiplies the round's score, so a table of six low dice can beat a table of one good die if the faces line up. The hand is made of the faces the dice are **showing**, so a re-throw can change it — and the score only ever goes up, so breaking a hand never costs you points. Chasing a hand is therefore always safe, and the round's real decision becomes *which die* deserves one of your three re-throws.
 
 **Re-throws are a shared budget.** Each die gets two landings: the throw from the strip, plus one re-throw of the die once it's sitting in the arena. But re-throws come from a **shared budget of 3 for the whole round** — so you can't re-throw all six dice, you have to pick which ones deserve a second chance. That's the round's one real decision.
 
@@ -45,15 +47,19 @@ This is the part that makes it a game rather than a toy.
 
 **Dice can't be farmed.** A die that has used both its landings is locked — pick it up and it won't score again. Without that cap, a die in the arena could be thrown forever and the coin economy would mean nothing.
 
-**Getting paid.** Hit the target and you advance to the next round and collect the blind's reward plus a tenth of your score — Balatro's blind reward is a flat $3/$4/$5 depending on the KIND of blind, and a tenth of a point is a coin. So the first blind pays `3 + score ÷ 10`, and a boss blind pays `5 + score ÷ 10`. Miss it and you keep the points you scored but stay on the same round — the shop is still open, so you can buy a better die and try again.
+**Getting paid.** Hit the target and you advance to the next round and collect the blind's reward plus a fiftieth of your score — Balatro's blind reward is a flat $3/$4/$5 depending on the KIND of blind, and a fiftieth of a point is a coin. So the first blind pays `3 + score ÷ 50`, and a boss blind pays `5 + score ÷ 50`. The divisor is 50 rather than 10 because hands multiplied the score by about six: a fiftieth keeps a blind's income at roughly one die, which is what the shop was priced for. Miss it and you keep the points you scored but stay on the same round — the shop is still open, so you can buy a better die and try again.
 
 **The economy is Balatro's.** A fresh run starts with **0 coins**, and the shop is priced against that: dice cost **$3 to $10**, the same at every level of the run (Balatro never reprices an item as the run deepens — what changes is what you can afford). One blind's income buys roughly one die: the cheap one twice over, the $10 one if you saved for it. The reward does NOT grow with depth — what grows is your SCORE, because the targets are higher, so a deeper blind pays more the better you play it. Miss a blind and it pays nothing, so a blind you can't beat can never be farmed.
 
-**The shop.** Coins buy dice. Each die costs more than the last copy of itself (1×, 1.5×, 2× the base price), so stacking one flavour is a luxury.
+**The shop is a window, not a list.** Coins buy dice. Each die costs more than the last copy of itself (1×, 1.5×, 2× the base price), so stacking one flavour is a luxury. The FOR SALE column shows a **shelf of four** dice drawn from the level's stock, and a **REROLL** turns to a different shelf (3 coins, then 5, then 7…). That is what makes finding a die a hunt you pay for rather than a list you read. Dice you already own stay buyable from your collection, so you can still top up a build — the shelf is for finding something NEW.
+
+**Vouchers** are one-time buys for the whole run: **EXTRA THROW** (two more shared re-throws every round), **SIDE BET** (every die gets another landing), **HAND LOVER** (every hand is worth one more multiplier) and **DEEP POCKETS** (every reroll costs 2 fewer coins). Balatro's vouchers are the same idea — a short list of rules that change the rest of the run.
+
+**Some blinds want a hand, not just a number.** THE HOUSE pays out only if the dice make a three of a kind or better, and some blinds add +1 to every hand's multiplier — so a blind can make a specific hand the thing you build towards.
 
 **The loadout is the actual strategy.** You own whatever you've bought; you bring exactly six. Owning a great die is worthless if you can't bring it, so the loadout screen is where the real choice happens — and your dice's expected value is shown right there so you can compare.
 
-**Refined hands** (one-off, 12 coins) buys every round one extra re-throw.
+**Refined hands** (one-off, 12 coins) buys every round one extra re-throw. EXTRA THROW (15 coins) is the voucher version and gives two.
 
 ## Goal
 
@@ -207,12 +213,23 @@ arena_look.gd       — the arena's LOOK: procedural felt, gold rail, room
                       keeps the collision
 arena_palette.gd    — the room's colours: one table hue per level (ante),
                       a darker shade of it per blind
+arena_fx.gd         — the arena's JUICE: score popups, hand-name shouts,
+                      gold sparks, confetti, camera shake, cloth flash
+dice_hands.gd       — the HAND ladder: detects a poker hand from the faces
+                      on the table and says what it is worth (x1 … x12)
 tools/shot_arena.gd — screenshot tool: renders the arena (and a spread of
 tools/shot_levels.gd dice) to /tmp for checking the look
-tests/              — headless test suite (233 assertions)
-sounds/             — placeholder SFX (synthesized WAVs, swappable):
+tools/shot_shop_lower.gd — screenshot tool: scrolls the shop down to the
+                      vouchers and the hand ladder
+tools/simulate_blinds.gd — balance simulator: plays a run through the game's
+                      OWN scoring code and reports each blind's clear rate
+tools/make_sfx.py    — the SFX generator (stdlib-only, deterministic WAVs)
+tests/              — headless test suite (289 assertions)
+sounds/             — synthesized SFX (swap-friendly WAVs):
                       select.wav (UI click), impact.wav (die contact thud),
-                      score.wav (settle chime)
+                      score.wav (settle chime), hand_up.wav (a hand goes up),
+                      fanfare.wav (blind cleared), fail.wav (missed),
+                      coin.wav (bought something), ante.wav (new blind)
 DiceTest1.glb       — die 3D model (imported)
 icon.svg            — project icon
 ```

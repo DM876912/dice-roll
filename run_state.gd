@@ -82,7 +82,11 @@ func hand_mult_bonus() -> int:
 ## squeezes a risky loadout.
 func retries_per_round() -> int:
 	var delta := int(current_blind_rules().get("retries_delta", 0))
-	var extra := 1 if has_voucher("extra_throw") else 0
+	# EXTRA THROW is worth TWO re-throws, so it is a bigger buy than the
+	# shop's one-off "Refined hands" upgrade (which is +1 for 12 coins).
+	# Two vouchers that do the same thing for a similar price would leave
+	# one of them strictly pointless.
+	var extra := 2 if has_voucher("extra_throw") else 0
 	return maxi(0, BASE_RETRIES + extra_retries + extra + delta)
 
 # --- Last round's result -----------------------------------------------------
@@ -114,8 +118,8 @@ const VOUCHERS := [
 	{
 		"id": "extra_throw",
 		"name": "EXTRA THROW",
-		"cost": 8,
-		"blurb": "One more shared re-throw every round, forever.",
+		"cost": 15,
+		"blurb": "Two more shared re-throws every round, forever.",
 	},
 	{
 		"id": "side_bet",
@@ -219,8 +223,9 @@ func can_reroll() -> bool:
 	return coins >= reroll_cost() and DiceShop.can_reroll(level_index)
 
 
-## Turn to a different slice of the pool. Charges the reroll cost, and the
-## DEEP POCKETS voucher makes the first one of every shop visit free.
+## Turn to a different slice of the pool. Charges the reroll cost, which
+## the DEEP POCKETS voucher takes a couple of coins off (every reroll, not
+## just the first).
 func reroll_stock() -> bool:
 	if not can_reroll():
 		return false

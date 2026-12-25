@@ -865,6 +865,13 @@ func _update_hand_labels() -> void:
 		return
 	_hand_label.text = "HAND: %s" % DiceHands.display_name(_hand)
 	_hand_label.add_theme_color_override("font_color", _hand_colour(_hand))
+	# The multiplier is STICKY — the best hand this round keeps paying
+	# even if a re-throw breaks the hand the dice are making now. That is
+	# what makes chasing a hand safe, but it means the badge and the hand
+	# line can disagree. Say so, rather than leaving the player to wonder
+	# why a pair is still being paid like a full house.
+	if DiceHands.tier(_hand) < DiceHands.tier(_best_hand):
+		_hand_label.text += "  (kept %s)" % DiceHands.display_name(_best_hand)
 	if _mult_label:
 		_mult_label.text = "x%d" % _hand_multiplier(_best_hand)
 

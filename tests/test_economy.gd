@@ -444,8 +444,8 @@ func _test_vouchers() -> void:
 	_check("the voucher can be bought with coins", RunState.buy_voucher("extra_throw"))
 	_check_eq("buying spent the coins", RunState.coins, 0)
 	_check("the voucher is owned", RunState.has_voucher("extra_throw"))
-	_check_eq("the voucher gives an extra re-throw",
-		RunState.retries_per_round(), retries_before + 1)
+	_check_eq("the voucher gives two extra re-throws",
+		RunState.retries_per_round(), retries_before + 2)
 
 	# A voucher is one-time: the second attempt is refused, and refused
 	# without charging.

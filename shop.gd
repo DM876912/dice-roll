@@ -278,10 +278,9 @@ func _refresh_reroll() -> void:
 	var cost := RunState.reroll_cost()
 	_reroll_btn.text = "REROLL %d" % cost
 	_reroll_btn.disabled = not RunState.can_reroll()
-	_reroll_btn.tooltip_text = (
-		"The first reroll of each level is free with DEEP POCKETS."
-		if cost == 0 else "Turn to a different shelf of dice."
-	)
+	_reroll_btn.tooltip_text = "Turn to a different shelf of dice."
+	if RunState.has_voucher("deep_pockets"):
+		_reroll_btn.tooltip_text = "Turn to a different shelf of dice. DEEP POCKETS takes %d coins off every reroll." % DiceShop.DEEP_POCKETS_DISCOUNT
 
 
 ## The voucher rows, rebuilt every refresh.
