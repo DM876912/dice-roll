@@ -759,9 +759,9 @@ func _test_shop() -> void:
 	add_child(shop)
 	await get_tree().process_frame
 
-	_check("the shop builds its UI", shop._catalog_box.get_child_count() > 0)
+	_check("the shop builds its UI", shop._sale_box.get_child_count() > 0)
 	_check_eq("the shop shows this level's stock",
-		shop._catalog_box.get_child_count(), DiceShop.stock_for_level(RunState.level_index).size())
+		shop._sale_box.get_child_count(), DiceShop.stock_for_level(RunState.level_index).size())
 
 	# The stock is a real constraint: a die that isn't stocked cannot be
 	# bought, however many coins you are sitting on. This is what makes the
@@ -793,7 +793,7 @@ func _test_shop() -> void:
 	_check("removing takes it back out", not RunState.loadout.has(stocked))
 
 	# The expected-score summary reflects the loadout.
-	_check("the loadout summary has a number", shop._loadout_summary.text.contains("Expected round score"))
+	_check("the loadout summary has a number", shop._score_label.text.contains("EXPECTED"))
 
 	shop.queue_free()
 	await get_tree().process_frame

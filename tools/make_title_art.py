@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the main menu's logos.
+"""Generate the game's wordmarks and light effects.
 
     python3 tools/make_title_art.py
 
@@ -16,7 +16,9 @@ than merely legible, so it is drawn as a logo instead of being typed:
 Output:
     art/ui/title_logo.png    "DICE ROLL", the main menu wordmark
     art/ui/options_logo.png  "OPTIONS", the same treatment, smaller
+    art/ui/shop_logo.png     "SHOP", the shop's header wordmark
     art/ui/logo_glow.png     a soft radial halo that sits behind the logo
+    art/ui/vignette.png      a dark edge that focuses the eye on the middle
 
 This one needs Pillow (the UI kit generator is stdlib-only, but a logo
 needs real font rasterisation and gradient fills). The PNGs are committed,
@@ -195,6 +197,34 @@ def render_glow(size=256, out_path=None):
     print("wrote %s (%dx%d)" % (out_path, image.width, image.height))
 
 
+def render_vignette(size=256, out_path=None):
+    """A vignette: clear in the middle, dark around the edges.
+
+    The shop is a full screen of panels, and a flat lit background makes
+    all of them shout equally. Darkening the edges pulls the eye into the
+    middle of the screen, where the decision is.
+
+    The alpha falls off from the CENTRE outwards and the image is
+    stretched to the whole window, so the falloff becomes an ellipse --
+    which is the shape a real lamp above a table throws.
+    """
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    pixels = image.load()
+    centre = (size - 1) / 2.0
+    for y in range(size):
+        for x in range(size):
+            dx = (x - centre) / centre
+            dy = (y - centre) / centre
+            dist = (dx * dx + dy * dy) ** 0.5
+            # Nothing at all across the middle third, then a smooth
+            # climb to the corners.
+            t = max(0.0, (dist - 0.42) / 0.80)
+            alpha = int(round(min(t, 1.0) ** 1.7 * 210))
+            pixels[x, y] = (3, 3, 9, alpha)
+    image.save(out_path)
+    print("wrote %s (%dx%d)" % (out_path, image.width, image.height))
+
+
 def main():
     if not os.path.exists(FONT_PATH):
         print("missing font: %s" % FONT_PATH)
@@ -205,7 +235,10 @@ def main():
                 os.path.join(OUT_DIR, "title_logo.png"))
     render_logo("OPTIONS", 160, 20,
                 os.path.join(OUT_DIR, "options_logo.png"))
+    render_logo("SHOP", 190, 26,
+                os.path.join(OUT_DIR, "shop_logo.png"))
     render_glow(out_path=os.path.join(OUT_DIR, "logo_glow.png"))
+    render_vignette(out_path=os.path.join(OUT_DIR, "vignette.png"))
 
 
 if __name__ == "__main__":

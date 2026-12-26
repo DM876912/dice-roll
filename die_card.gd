@@ -181,10 +181,14 @@ static func attach(control: Control, card: Control, variant_id: String) -> void:
 	if card == null or control == null:
 		return
 	# A Label ignores mouse events by default in some themes, which would
-	# mean mouse_entered never fires and the card would never appear. Asking
-	# for mouse events explicitly is what makes the hover work.
+	# mean mouse_entered never fires and the card would never appear.
+	#
+	# PASS rather than STOP: the label still gets the enter/exit events it
+	# needs to show this card, and the event goes on to the label's
+	# PARENT as well -- which is how the card underneath it knows to
+	# light up when the mouse lands on the name.
 	if control is Label:
-		control.mouse_filter = Control.MOUSE_FILTER_STOP
+		control.mouse_filter = Control.MOUSE_FILTER_PASS
 	control.mouse_entered.connect(func() -> void:
 		if card.has_method("show_for"):
 			card.call("show_for", variant_id, control.get_global_rect().get_center())

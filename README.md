@@ -78,6 +78,28 @@ The menu is a **3D room with the game's own dice falling through it**. `main_men
 
 Space / Enter also starts the game from the menu. The whole layout is built programmatically in `main_menu.gd._ready()` — same pattern as the in-game HUD — so it's easy to iterate on while the design is in flux.
 
+## The Shop
+
+The shop is **one screen**. It used to be a single tall column inside a scroll view — 1527 pixels of content in a 648 pixel window — so half of it was below the fold and buying a die meant scrolling down to its price. A shop is a place you *compare* things, so the whole comparison now fits on the page.
+
+The layout follows Balatro's own shop, band by band:
+
+| band | what it holds |
+|---|---|
+| **Header** | the drawn "SHOP" wordmark, the coins, the blind you are up against **and its rule**, and what happened last round |
+| **Top band** | three columns — what is **FOR SALE**, what you **OWN**, and the **UPGRADES** and **VOUCHERS** you can buy |
+| **Hand band** | the six dice you are bringing, as big cards — the shop's real decision, so it gets the biggest cards on the screen |
+| **Ladder** | every hand of dice and what it is worth, as one row of chips |
+| **Actions** | your expected score against the target, as an animated bar, then **PLAY** |
+
+Nothing scrolls. The only list that can overflow is YOUR DICE, and it scrolls inside its own panel rather than moving the rest of the shop.
+
+**The wordmark is drawn, not typed.** `tools/make_title_art.py` renders "SHOP" the same way it renders the menu's title, with a gold halo breathing behind it.
+
+**Everything reacts.** Buttons spring up, light a gold outline behind themselves and send a shine sweeping across their face; the die cards lift and grow a halo in the die's own colour; the coin counter pops and floats the difference away from itself when the money changes; the score bar slides to its new value instead of jumping. The shared treatment lives in `reactive_button.gd` and `reactive_card.gd` — the menu's buttons and the shop's thirty-odd buttons are the same code, so the two screens feel like one game.
+
+**The blind's rule is the most important line.** It decides which dice are worth buying, so the player has to know what is coming before they spend. It sits in the header, next to the blind's badge, coloured by the kind of blind it is.
+
 ## Dice Variants
 
 Dice come in **appearance variants**. A variant changes only how a die looks —
@@ -222,7 +244,13 @@ world.gd            — HUD, inventory strip (6 slots, one die each), audio
                       subsystem, round scoring (per-slot best landings), the
                       shared re-throw budget, end-of-round payout
 shop.gd             — the between-rounds hub: round report, dice catalog,
-                      collection, loadout editor, upgrades
+                      collection, loadout editor, upgrades. Laid out to fit
+                      on ONE screen (no page scroll)
+reactive_button.gd  — the shared reactive button: hover pop, glow, shine
+                      sweep, click. The menu's and the shop's buttons are
+                      the same code
+reactive_card.gd    — the shared reactive card: hover lift and a halo in
+                      the card's own accent colour
 arena_look.gd       — the arena's LOOK: procedural felt, gold rail, room
                       shell, lights. Visual only — the scene's CSG floor
                       keeps the collision
@@ -234,8 +262,9 @@ dice_hands.gd       — the HAND ladder: detects a poker hand from the faces
                       on the table and says what it is worth (x1 … x12)
 tools/shot_arena.gd — screenshot tool: renders the arena (and a spread of
 tools/shot_levels.gd dice) to /tmp for checking the look
-tools/shot_shop_lower.gd — screenshot tool: scrolls the shop down to the
-                      vouchers and the hand ladder
+tools/shot_shop.gd — screenshot tool: renders the shop and its hover
+                      states to /tmp, and reports whether the whole shop
+                      fits on one screen
 tools/simulate_blinds.gd — balance simulator: plays a run through the game's
                       OWN scoring code and reports each blind's clear rate
 tools/make_sfx.py    — the SFX generator (stdlib-only, deterministic WAVs)
@@ -263,7 +292,7 @@ icon.svg            — project icon
 - **Round scoring:** the score is the sum of each *slot's* best landing, not a running total of every throw. `die.gd` tracks its own landings (`_landing_scores`, `best_score`) and reports them; `world.gd` keeps `_slot_best` per slot and sums it. A worse re-throw therefore can't lower the score, and a die that has used both its landings is locked — `_record_landing` refuses it, so points can't be farmed by throwing one die forever.
 - **Re-throw budget:** retries are a shared round-wide pool (`_retries_left`), not per-die. A die asks the world for one via the `retry_request` callable before it can be picked up, and hands it back via `retry_refund` if the throw is canceled with right-click. The die's own `max_landings` (2) is the second, independent cap.
 - **Progression:** `run_state.gd` is an autoload (`RunState`) so coins, ownership, loadout and round number survive scene changes. It saves to `user://dice_roll_save.json` as JSON and repairs itself on load — a hand-edited or corrupt save can't produce an impossible loadout.
-- **Shop:** `shop.gd` builds its whole UI in code (same pattern as `main_menu.gd`). Buying goes through `RunState.buy_die()`, which charges the escalating copy price and refuses if you can't afford it. The loadout editor adds and removes dice by id, bounded by what you own and by the six-slot limit.
+- **Shop:** `shop.gd` builds its whole UI in code (same pattern as `main_menu.gd`) and lays it out so the whole shop fits on one screen — the content is 1108x620 in a 1152x648 window, and `tools/shot_shop.gd` prints that measurement on every run so an overflow shows up in the log instead of only in a screenshot. Buying goes through `RunState.buy_die()`, which charges the escalating copy price and refuses if you can't afford it. The loadout editor adds and removes dice by id, bounded by what you own and by the six-slot limit. The hover treatment is shared with the menu: `reactive_button.gd` (pop, glow, shine) and `reactive_card.gd` (lift, accent halo).
 - **HUD:** `CanvasLayer` with a `PanelContainer` (top-left score + last roll + per-die breakdown), a target panel (top-right, with coins and re-throws left), a controls legend, a centered `Label` for the target-reached message, an **END ROUND** button (bottom-right) and the inventory strip (bottom-center, six slot buttons). The win message tweens `modulate:a` from 0 → 1 → 0 over 4.4s when the score first crosses the target.
 - **Audio:** three non-positional `AudioStreamPlayer`s (not `AudioStreamPlayer3D` — the camera is fixed, so spatialization doesn't add anything). Streams are loaded from `res://sounds/{select,impact,score}.wav` at runtime via `load()`, so a missing wav degrades to a no-op rather than crashing. Trigger points:
   - **select** — fires on `button_down` of any inventory slot. Sharp 1500 Hz click with a 6 ms exp decay.
