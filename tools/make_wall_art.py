@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the felt wall the menu's dice fall in front of.
+"""Generate the felt walls the menu and the arena are built out of.
 
     python3 tools/make_wall_art.py
 
@@ -20,7 +20,14 @@ Two things make that work, and both are deliberate:
     distance.
 
 Output:
-    art/ui/wall.png    the 3D felt wall, seamless and smooth
+    art/ui/wall.png      the menu's wall, seamless and smooth
+    art/ui/room_wall.png the arena's wall: the same weave, with the
+                        room's light BAKED IN -- dark at the ceiling, a
+                        warm pool at the height of the table. Baking the
+                        light into the texture is what lets the arena's
+                        walls be unlit quads and still read as a room:
+                        a wall that is bright at the TOP and dark at the
+                        bottom looks like a grey box, not like a room.
 
 Stdlib only -- the PNG is written by hand with zlib, like the dice art.
 """
@@ -48,28 +55,47 @@ BASE = (26, 28, 46)
 WEAVE_AMOUNT = 7
 MOTTLE_AMOUNT = 5
 
+# The arena wall's light. The TOP of the texture is the ceiling and the
+# BOTTOM is the skirting behind the table, so the texture goes from
+# near-black down to a warm, dim wash.
+#
+# The room's lamp hangs over the table, so the wall is brightest at the
+# height of the table and falls away above it. Getting this backwards is
+# what made the arena look like a grey box.
+ROOM_TOP = (11, 12, 20)
+ROOM_BOTTOM = (62, 53, 52)
 
-def make_wall():
-    """Build the seamless wall texture.
+# How much of the weave survives into the lit end of the wall. A wall
+# that is nearly black at the top cannot show much texture up there.
+ROOM_WEAVE_AMOUNT = 5
+
+
+def _weave_amount(x, y):
+    """The weave and mottle offset at one pixel.
 
     Every term is a sine of a period that divides SIZE exactly, which is
     what makes the whole thing wrap without a seam.
     """
+    # The diagonal weave: a wave along x+y. Period 32 divides 256
+    # exactly, so it wraps.
+    weave = math.sin(2.0 * math.pi * (x + y) / 32.0)
+    # A second, finer wave along x-y keeps it from looking like plain
+    # diagonal stripes.
+    fine = math.sin(2.0 * math.pi * (x - y) / 64.0)
+    # Slow blotches. Product of two waves, both period 64.
+    mottle = math.sin(2.0 * math.pi * x / 64.0) * \
+        math.sin(2.0 * math.pi * y / 64.0)
+    return WEAVE_AMOUNT * (weave * 0.75 + fine * 0.25) + \
+        MOTTLE_AMOUNT * mottle
+
+
+def make_wall():
+    """Build the menu's seamless wall texture."""
     rows = []
     for y in range(SIZE):
         row = []
         for x in range(SIZE):
-            # The diagonal weave: a wave along x+y. Period 32 divides 256
-            # exactly, so it wraps.
-            weave = math.sin(2.0 * math.pi * (x + y) / 32.0)
-            # A second, finer wave along x-y keeps it from looking like
-            # plain diagonal stripes.
-            fine = math.sin(2.0 * math.pi * (x - y) / 64.0)
-            # Slow blotches. Product of two waves, both period 64.
-            mottle = math.sin(2.0 * math.pi * x / 64.0) * \
-                math.sin(2.0 * math.pi * y / 64.0)
-            amount = WEAVE_AMOUNT * (weave * 0.75 + fine * 0.25) + \
-                MOTTLE_AMOUNT * mottle
+            amount = _weave_amount(x, y)
             row.append((
                 max(0, min(255, int(BASE[0] + amount))),
                 max(0, min(255, int(BASE[1] + amount))),
@@ -80,11 +106,54 @@ def make_wall():
     return rows
 
 
+def make_room_wall():
+    """Build the arena's wall: the same weave, lit by the room.
+
+    The light is baked into the texture rather than coming from a lamp,
+    because the wall quads are unlit -- a lamp cannot brighten an
+    unlit quad, so a lit room needs its light in the pixels.
+
+    The gradient runs down the texture: row 0 is the ceiling (dark) and
+    the last row is the skirting behind the table (warm and dim). The
+    texture is tiled HORIZONTALLY only, so the gradient is never broken
+    by a repeat.
+    """
+    rows = []
+    for y in range(SIZE):
+        # 0 at the ceiling, 1 at the skirting. The curve puts most of
+        # the falloff in the upper half, which is where the eye reads
+        # "the room goes up and away".
+        t = (float(y) + 0.5) / float(SIZE)
+        k = t ** 1.5
+        base = tuple(
+            int(round(ROOM_TOP[i] + (ROOM_BOTTOM[i] - ROOM_TOP[i]) * k))
+            for i in range(3)
+        )
+        row = []
+        for x in range(SIZE):
+            # The weave shows more where there is light to catch it.
+            amount = _weave_amount(x, y) * (0.35 + 0.65 * k) \
+                / WEAVE_AMOUNT * ROOM_WEAVE_AMOUNT
+            row.append((
+                max(0, min(255, int(base[0] + amount))),
+                max(0, min(255, int(base[1] + amount))),
+                max(0, min(255, int(base[2] + amount))),
+                255,
+            ))
+        rows.append(row)
+    return rows
+
+
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
+
     path = os.path.join(OUT_DIR, "wall.png")
     write_png(path, SIZE, SIZE, make_wall())
     print("wrote %s (%dx%d)" % (path, SIZE, SIZE))
+
+    room_path = os.path.join(OUT_DIR, "room_wall.png")
+    write_png(room_path, SIZE, SIZE, make_room_wall())
+    print("wrote %s (%dx%d)" % (room_path, SIZE, SIZE))
 
 
 if __name__ == "__main__":

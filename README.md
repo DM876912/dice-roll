@@ -100,6 +100,22 @@ Nothing scrolls. The only list that can overflow is YOUR DICE, and it scrolls in
 
 **The blind's rule is the most important line.** It decides which dice are worth buying, so the player has to know what is coming before they spend. It sits in the header, next to the blind's badge, coloured by the kind of blind it is.
 
+## The Arena (the level itself)
+
+The arena is the screen the player looks at longest, so it got the same treatment as the menu and the shop.
+
+**The room is dark, and the table is the light.** The old arena was a pale grey box: the walls were light grey (`a7acb7`) and the backdrop gradient ran *brightest at the top*, so the whole upper half of the screen was a flat grey field with nothing in it. Now the room's light is **baked into the wall texture** — near-black at the ceiling, a warm dim wash behind the table — so the walls read as a room rather than as a background, and the lit cloth is the brightest thing on screen by a mile. `tools/make_wall_art.py` makes it: the same seamless felt weave as the menu's wall, multiplied by the gradient.
+
+**The room has a name on the wall.** A gold plaque carrying the level's name — ROOKIE TABLE, THE SHARP ROOM, IRON VAULT, THE DIAMOND TABLE — hangs on the back wall. It is a `Label3D`, so it is real 3D text in the room, foreshortened with the wall, and it breathes very slightly. The text is **measured with the font's own metrics** and scaled to fit the wall, so a long name never overflows its plaque.
+
+**The HUD leads with the hand, not the score.** The score is just dice; the hand is what those dice are *worth*, and it is the thing the player is chasing. So the top-left plate leads with the hand and its multiplier, and the score sits under it in a **bar against the target** that slides to its new value instead of jumping — the fastest read on the screen. The target number moved into that bar, which freed the top-right panel to be about the one thing the HUD cannot show anywhere else: **the blind's rule**.
+
+**The controls shrank to nothing.** A seven-line legend was eating a quarter of the screen to explain four things a player reads once. It is now three small lines tucked under the score plate.
+
+**The six dice are cards now.** The inventory strip was a row of small buttons; it is six cards with the die's own icon over its name, and they carry the same reactive treatment as everything else — hovering springs the card up, lights a halo in the die's own colour and sweeps a shine across the face.
+
+**The shells are collision and nothing else.** A `CSGShape3D` does not take a `material_override` from the shape — it draws its generated mesh with the default material — so the walls and the floor slab were lighting up as pale tan wedges either side of the table. They are now hidden (`visible = false`) and kept purely for collision; the visible room is the backdrop quads, the wall caps and a floor plane.
+
 ## Dice Variants
 
 Dice come in **appearance variants**. A variant changes only how a die looks —
@@ -252,8 +268,9 @@ reactive_button.gd  — the shared reactive button: hover pop, glow, shine
 reactive_card.gd    — the shared reactive card: hover lift and a halo in
                       the card's own accent colour
 arena_look.gd       — the arena's LOOK: procedural felt, gold rail, room
-                      shell, lights. Visual only — the scene's CSG floor
-                      keeps the collision
+                      shell, lights, the level's sign on the back wall.
+                      Visual only — the scene's CSG shells keep the
+                      collision, so the dice land exactly where they did
 arena_palette.gd    — the room's colours: one table hue per level (ante),
                       a darker shade of it per blind
 arena_fx.gd         — the arena's JUICE: score popups, hand-name shouts,
@@ -298,7 +315,7 @@ icon.svg            — project icon
   - **select** — fires on `button_down` of any inventory slot. Sharp 1500 Hz click with a 6 ms exp decay.
   - **impact** — connected to each die's `body_entered` signal. Die.tscn sets `contact_monitor = true` + `max_contacts_reported = 4`. Low thud (120/250/80 Hz with brown-noise overlay) with a 70 ms exp decay. Globally throttled to one sound per 70 ms (`IMPACT_COOLDOWN_MS`) so a chaotic roll doesn't drown the score chime — two dice colliding at the same instant register as one impact (single physical event).
   - **score** — fires from `_on_die_rolled` (one chime per settled die). 880/1320/1760 Hz triad (A5 + E6 + A6) bell-like decay. Multiple dice settling in the same frame layer their chimes; the additive overlap sounds pleasing rather than clipping.
-- **The room's look:** `arena_look.gd` builds the whole room in code — a procedurally generated felt texture (fibre noise over a blotchy mottle, a baked vignette, a painted double gold border and faint suit motifs), a raised gold rail, a light grey shell and the lights. It is visual only: the scene's CSG floor keeps the collision, so the dice land exactly where they always did.
+- **The room's look:** `arena_look.gd` builds the whole room in code — a procedurally generated felt texture (fibre noise over a blotchy mottle, a baked vignette, a painted double gold border and faint suit motifs), a raised gold rail, the walls (unlit quads carrying `art/ui/room_wall.png`, whose light is baked in: near-black at the ceiling, warm behind the table), a gold plaque on the back wall carrying the level's name, and the lights. The scene's CSG shells are **collision and nothing else** — they are hidden, because a `CSGShape3D` draws its generated mesh with the default material and ignored `material_override`, which lit the walls and the floor slab as pale tan wedges.
 - **The table says where you are:** the cloth's colour comes from the run, not from the script. Each **level (ante)** has its own table colour — green, blue, red, purple — and each **blind** inside a level gets a darker shade of it, so a new blind is a darker table and a new level is a different colour entirely. `arena_palette.gd` holds the colours. The cloth's *value* never changes: the near-black dice only read against a cloth lighter than they are.
 - **One room, one height:** the three walls of the room are all the same height (14 units, standing on the floor slab), so the arena reads as a box instead of a set of slabs at different heights.
 

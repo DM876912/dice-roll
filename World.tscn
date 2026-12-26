@@ -36,7 +36,7 @@ glow_hdr_threshold = 0.95
 script = ExtResource("1_world")
 
 [node name="Camera3D" type="Camera3D" parent="." unique_id=134428437]
-transform = Transform3D(1, 0, 0, 0, 0.7713821, 0.6363722, 0, -0.6363722, 0.7713821, 0, 14.618938, 16.059334)
+transform = Transform3D(1, 0, 0, 0, 0.7604060, 0.6494480, 0, -0.6494480, 0.7604060, 0.7, 13.2, 14.8)
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=708401784]
 environment = SubResource("Environment_l5p7c")

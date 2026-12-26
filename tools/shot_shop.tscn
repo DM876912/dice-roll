@@ -1,4 +1,4 @@
-[gd_scene load_steps=2 format=3 uid="uid://bshoptop0001"]
+[gd_scene format=3 uid="uid://bshoptop0001"]
 
 [ext_resource type="Script" path="res://tools/shot_shop.gd" id="1_shot"]
 

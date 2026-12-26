@@ -47,16 +47,12 @@ const RAIL_BASE := Color("5f4214")
 ## The room. The walls are LIGHT GREY, not black.
 ##
 ## They were near-black, and the result was a room you could not see: the
-## dice floated in a void and the far wall of the table was invisible.
-## A light grey room reads as a room, and the dark dice (obsidian, parity)
-## still silhouette against it.
-const WALL_GREY := Color("a7acb7")
 ## The backdrop quads sit just inside the walls, so they ARE the walls as
-## far as the player is concerned. They are unlit, so these are the exact
-## colours on screen: light grey where the table lamp reaches the wall,
-## a shade darker towards the ceiling and the corners.
-const BACKDROP_LOW := Color("767b86")  # the top of the room backdrop
-const BACKDROP_HIGH := Color("b9bec8") # where the backdrop meets the floor
+## far as the player is concerned. They are unlit — an unlit quad cannot
+## be brightened by a lamp, so the room's light is BAKED INTO THE WALL
+## TEXTURE instead (see tools/make_wall_art.py and ROOM_WALL). This is
+## only the flat colour used if that texture is missing from disk.
+const BACKDROP_LOW := Color("0b0c14")   # the ceiling end of the wall
 const KEY_LIGHT := Color(1.0, 0.86, 0.66)
 const FILL_LIGHT := Color(0.42, 0.52, 0.85)
 
@@ -79,6 +75,11 @@ const RAIL_CAP_W := 0.42     # the narrower, brighter cap on top of it
 # The floor slab is one unit tall and centred on the origin, so its top
 # face is at y = 0.5. Every wall stands on that face.
 const FLOOR_TOP := 0.5
+
+## The room's floor, laid over the scene's CSG slab. Slightly larger than
+## the slab (which is 20 x 21.5) so no edge of the slab shows.
+const FLOOR_SIZE_X := 30.0
+const FLOOR_SIZE_Z := 32.0
 ## ALL THREE WALLS ARE THIS TALL.
 ##
 ## They used to be three different heights (the front wall was 11.4 units
@@ -104,6 +105,24 @@ const LAMP_POS := Vector3(0.7, 5.5, -1.0)
 const LAMP_ENERGY := 1.9
 const LAMP_RANGE := 18.0
 
+## The arena's wall texture: the room's felt weave with the room's light
+## baked in. Made by tools/make_wall_art.py.
+const ROOM_WALL := "res://art/ui/room_wall.png"
+
+## How many times the wall texture repeats across a wall. Horizontal only
+## — the light is baked in vertically and must not repeat.
+const WALL_TILES := 5.0
+
+## The sign on the back wall: the name of the room the player is in.
+const SIGN_POS := Vector3(0.7, 9.6, -9.35)
+const SIGN_PIXEL_SIZE := 0.0105
+const SIGN_HEIGHT := 2.1
+## How wide the sign's text may be. The wall is 17.1 units across, so
+## anything wider runs off it.
+const SIGN_MAX_WIDTH := 14.6
+## The gap between the text and the edge of its plate.
+const SIGN_PADDING := 1.1
+
 # How many suit motifs across the cloth.
 const MOTIF_COLS := 5
 const MOTIF_ROWS := 6
@@ -125,6 +144,8 @@ func _ready() -> void:
 	_build_cloth()
 	_build_rail()
 	_build_backdrop()
+	_build_sign()
+	_build_floor()
 	_build_lights()
 	_style_shell()
 
@@ -253,6 +274,12 @@ func _build_backdrop() -> void:
 	mat.albedo_texture = _make_backdrop_texture()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	# The wall texture tiles HORIZONTALLY only. The light is baked into the
+	# texture vertically (dark at the ceiling, warm behind the table), and
+	# a vertical repeat would put a second ceiling halfway up the wall.
+	mat.uv1_scale = Vector3(WALL_TILES, 1.0, 1.0)
+	# texture_repeat is an ENUM in Godot 4: 0 is ENABLED, 1 is DISABLED.
+	mat.texture_repeat = 0
 
 	# The back wall, and then the two side walls. All three are the same
 	# height, so the backdrop quads are too — they ARE the walls as far as
@@ -272,7 +299,7 @@ func _build_backdrop() -> void:
 	# lines across the room. Cap them with unlit grey, a shade darker
 	# than the wall so the edge still reads as an edge.
 	var cap := StandardMaterial3D.new()
-	cap.albedo_color = Color("6f747f")
+	cap.albedo_color = Color("1b1e29")
 	cap.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_add_wall_cap(
 		cap, Vector3(0.0, WALL_CAP_Y, -10.1),
@@ -315,30 +342,149 @@ func _add_backdrop(
 	add_child(quad)
 
 
-## The backdrop gradient: a dim indigo pool low down that fades to black
-## towards the ceiling and towards the corners of each wall.
-func _make_backdrop_texture() -> ImageTexture:
-	var w := 64
-	var h := 64
-	var data := PackedByteArray()
-	data.resize(w * h * 4)
-	for y in h:
-		for x in w:
-			var u := (float(x) + 0.5) / float(w)
-			# Image row 0 is the top of the picture, and UV v = 0 is the
-			# bottom of the quad, so the two run opposite ways here.
-			var v := 1.0 - (float(y) + 0.5) / float(h)
-			var vertical := pow(clampf(1.0 - v, 0.0, 1.0), 2.4)
-			var horizontal := pow(clampf(1.0 - absf(u * 2.0 - 1.0), 0.0, 1.0), 1.3)
-			var k := vertical * horizontal
-			var col := BACKDROP_LOW.lerp(BACKDROP_HIGH, k)
-			var i := (y * w + x) * 4
-			data[i] = col.r8
-			data[i + 1] = col.g8
-			data[i + 2] = col.b8
-			data[i + 3] = 255
-	var image := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+## The wall texture: the room's felt weave with the room's light baked in.
+##
+## It used to be generated here, as a plain indigo gradient. That was the
+## reason the arena looked washed out: the gradient ran BRIGHT at the top
+## of the wall, so the whole upper half of the screen was pale grey. The
+## light is now in the pixels instead — near-black at the ceiling, a warm
+## dim wash behind the table — and the weave gives the wall something to
+## be instead of a flat wash.
+func _make_backdrop_texture() -> Texture2D:
+	var texture: Texture2D = null
+	if ResourceLoader.exists(ROOM_WALL):
+		texture = load(ROOM_WALL)
+	if texture == null:
+		# No art on disk: fall back to a flat dark wall rather than a
+		# broken one.
+		return _flat_wall_texture()
+	return texture
+
+
+## A flat dark wall, for when the wall texture is missing from disk.
+##
+## It is a one-pixel image scaled up, so it costs nothing and needs no
+## gradient maths at runtime.
+func _flat_wall_texture() -> ImageTexture:
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.set_pixel(0, 0, BACKDROP_LOW)
 	return ImageTexture.create_from_image(image)
+
+
+# --------------------------------------------------------------------------
+# The sign on the back wall
+# --------------------------------------------------------------------------
+## The name of the room, hung on the wall behind the table.
+##
+## The back wall used to be a big empty grey field taking up the whole
+## top of the screen. A sign gives it a job: it tells the player where
+## they are, which is the one thing a Balatro-level does with its name.
+##
+## It is a Label3D, so it is real 3D text in the room rather than a
+## sticker pasted over the scene — it foreshortens with the wall and the
+## lamp catches it like anything else in the room.
+func _build_sign() -> void:
+	var level_name := str(RunState.current_level_name())
+
+	# The text is MEASURED, not guessed. A name's width depends on its
+	# letters, and a long one ("THE DIAMOND TABLE") overflowed its plaque
+	# when the width was estimated from the character count. The font can
+	# say exactly how wide it will be, so the sign is scaled to fit and
+	# the plate is cut to match.
+	var font: Font = load("res://fonts/lato-bold.ttf")
+	var pixel_size := SIGN_PIXEL_SIZE
+	var text_width := 0.0
+	if font != null:
+		var measured := font.get_string_size(
+			level_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 132
+		).x
+		text_width = measured * pixel_size
+		if text_width > SIGN_MAX_WIDTH:
+			pixel_size *= SIGN_MAX_WIDTH / text_width
+			text_width = SIGN_MAX_WIDTH
+	var sign_width := text_width + SIGN_PADDING
+
+	# The plaque: a gold frame with a dark plate inside it, so the sign
+	# is a sign and not floating letters.
+	var frame := QuadMesh.new()
+	frame.size = Vector2(sign_width + 0.7, SIGN_HEIGHT + 0.55)
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = Color("7a5a1e")
+	frame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var frame_quad := MeshInstance3D.new()
+	frame_quad.mesh = frame
+	frame_quad.material_override = frame_mat
+	frame_quad.position = SIGN_POS + Vector3(0.0, 0.0, -0.12)
+	frame_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(frame_quad)
+
+	var plate := QuadMesh.new()
+	plate.size = Vector2(sign_width, SIGN_HEIGHT)
+	var plate_mat := StandardMaterial3D.new()
+	plate_mat.albedo_color = Color("0d0e16")
+	plate_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var plate_quad := MeshInstance3D.new()
+	plate_quad.mesh = plate
+	plate_quad.material_override = plate_mat
+	plate_quad.position = SIGN_POS + Vector3(0.0, 0.0, -0.06)
+	plate_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(plate_quad)
+
+	var label := Label3D.new()
+	label.text = level_name
+	label.font = load("res://fonts/lato-bold.ttf")
+	label.font_size = 132
+	label.pixel_size = pixel_size
+	label.modulate = Color("f0c65a")
+	# The heavy ink outline is the Balatro look: chunky letters with a
+	# dark edge, so they read against the plate.
+	label.outline_size = 16
+	label.outline_modulate = Color("120e08")
+	label.position = SIGN_POS
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(label)
+
+	# The sign breathes, very slightly, so it is not quite the same thing
+	# twice — the same trick the menu's title uses.
+	var tween := label.create_tween()
+	tween.set_loops()
+	tween.tween_property(label, "modulate", Color("fff0b8"), 2.4).set_trans(Tween.TRANS_SINE)
+	tween.tween_property(label, "modulate", Color("e0b040"), 2.4).set_trans(Tween.TRANS_SINE)
+
+
+# --------------------------------------------------------------------------
+# The floor
+# --------------------------------------------------------------------------
+## The floor the table stands on.
+##
+## The scene's own floor slab is a CSG box, and a CSG box does NOT take a
+## `material_override` from the shape -- it draws its generated mesh with
+## the default material. The result was two bright tan wedges of floor
+## either side of the table, catching the key light at a grazing angle,
+## which read as light leaking in from nowhere.
+##
+## So the floor is a real plane laid over the slab, in the darkest tone
+## of the cloth. It sits a hair above the slab, so the slab is never
+## seen.
+func _build_floor() -> void:
+	var floor_mesh := MeshInstance3D.new()
+	floor_mesh.name = "RoomFloor"
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(FLOOR_SIZE_X, FLOOR_SIZE_Z)
+	floor_mesh.mesh = plane
+	floor_mesh.position = Vector3(0.0, FLOOR_TOP + 0.01, 0.0)
+	floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var mat := StandardMaterial3D.new()
+	# Near-black, and deliberately NOT the cloth's tone. A floor in the
+	# cloth's colour catches the key light and reads as a bright wedge
+	# either side of the table; the floor of a dark room should be the
+	# darkest thing in it.
+	mat.albedo_color = Color("07080d")
+	mat.roughness = 0.95
+	mat.metallic = 0.0
+	floor_mesh.material_override = mat
+	add_child(floor_mesh)
 
 
 # --------------------------------------------------------------------------
@@ -371,13 +517,17 @@ func _build_lights() -> void:
 
 	# The lamp over the table — this is what makes the middle of the cloth
 	# brighter than the edges.
+	#
+	# It is deliberately TIGHT. A wide lamp lights the whole room and the
+	# room stops reading as a room; a narrow one throws a pool of light
+	# onto the cloth and lets everything past the rail fall into the dark.
 	var lamp := OmniLight3D.new()
 	lamp.name = "TableLamp"
 	lamp.position = LAMP_POS
-	lamp.light_color = Color(1.0, 0.9, 0.74)
+	lamp.light_color = Color(1.0, 0.88, 0.70)
 	lamp.light_energy = LAMP_ENERGY
 	lamp.omni_range = LAMP_RANGE
-	lamp.omni_attenuation = 1.0
+	lamp.omni_attenuation = 1.6
 	lamp.shadow_enabled = false
 	add_child(lamp)
 
@@ -418,38 +568,38 @@ func flash_cloth(colour: Color, energy: float = 0.45) -> void:
 
 
 # --------------------------------------------------------------------------
-# The walls go light grey, the floor slab takes the table's darkest tone
+# The walls go invisible, the floor slab takes the table's darkest tone
 # --------------------------------------------------------------------------
+## The scene's own shells are COLLISION and nothing else.
+##
+## A CSG shape does not take a `material_override` from the shape — it
+## draws its generated mesh with the default material — so the walls and
+## the floor slab were lighting up as pale tan wedges either side of the
+## table, which read as light leaking in from nowhere.
+##
+## The visible room is built instead from the backdrop quads (unlit, with
+## the light baked into their texture), the wall caps, and the floor plane
+## in _build_floor(). The CSG shapes stay in the scene so the dice still
+## bounce off them; they are simply not drawn.
 func _style_shell() -> void:
 	var parent := get_parent()
 	if parent == null:
 		return
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = WALL_GREY
-	wall_mat.roughness = 0.92
-	wall_mat.metallic = 0.0
-	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = _palette.get("floor", Color("1a1c24"))
-	floor_mat.roughness = 0.92
-	floor_mat.metallic = 0.0
 	for node_name in ["Floor", "FrontWall", "LeftWall", "RightWall"]:
 		var node := parent.get_node_or_null(NodePath(node_name))
 		if node == null:
 			continue
-		var mat := floor_mat if node_name == "Floor" else wall_mat
 		# The walls are fourteen units tall. If they cast shadows they
 		# throw one right across the cloth, so the scenery is lit but does
-		# not block the light. A CSG shape draws through an internal
-		# MeshInstance3D, which is hidden from get_children() unless
-		# internal children are asked for, so do both.
+		# not block the light.
 		if node is GeometryInstance3D:
 			var geo := node as GeometryInstance3D
-			geo.material_override = mat
+			geo.visible = false
 			geo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for child in node.get_children(true):
 			if child is MeshInstance3D:
 				var mesh := child as MeshInstance3D
-				mesh.material_override = mat
+				mesh.visible = false
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 

@@ -21,6 +21,7 @@ const DiceStats = preload("res://dice_stats.gd")
 const DiceHands = preload("res://dice_hands.gd")
 const DieCard = preload("res://die_card.gd")
 const UITheme = preload("res://ui_theme.gd")
+const ReactiveBtn = preload("res://reactive_button.gd")
 const SHOP_SCENE := "res://shop.tscn"
 const WIN_FADE_IN := 0.4
 const WIN_FADE_OUT := 4.0
@@ -59,6 +60,11 @@ const INVENTORY_SIZE := 6
 var _inventory_available: Array[bool] = []
 # HUD button refs, in slot-index order. Set in _build_hud.
 var _inventory_buttons: Array[Button] = []
+## The die's icon and name inside each inventory card. The card is a
+## Button with a child box (a Button is not a Container), so the card's
+## contents have to be kept by hand.
+var _inventory_icons: Array[TextureRect] = []
+var _inventory_name_labels: Array[Label] = []
 ## The one hover card, shared by every die on the HUD.
 var _die_card: Control
 # The stat-name label under each slot button. Kept in sync with the buttons
@@ -131,6 +137,9 @@ var _total_label: Label
 var _last_label: Label
 var _breakdown_label: Label
 var _target_label: Label
+## The bar between the score and the target. It is the one thing on the
+## HUD that changes every time a die settles.
+var _score_bar: ProgressBar
 var _blind_label: Label
 var _coins_label: Label
 var _retries_label: Label
@@ -223,54 +232,95 @@ func _build_hud() -> void:
 	var hud_layer := CanvasLayer.new()
 	add_child(hud_layer)
 
+	# The vignette: the edges of the screen fall into shadow, so the eye
+	# goes to the table in the middle. It is the same PNG the shop uses.
+	#
+	# It is added FIRST, so it draws over the 3D room but UNDER the HUD
+	# panels — the panels stay crisp while the room around them dims.
+	var vignette := TextureRect.new()
+	vignette.texture = UITheme.tex("vignette")
+	vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vignette.stretch_mode = TextureRect.STRETCH_SCALE
+	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vignette.modulate = Color(1, 1, 1, 0.55)
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(vignette)
+
 	# One hover card, shared by every die on the HUD. It is populated on
 	# hover, so it always describes the die as it is RIGHT NOW — which
 	# matters, because a Harmony die's value depends on the loadout.
 	_die_card = DieCard.new()
 	hud_layer.add_child(_die_card)
 
-	# --- Score panel (top-left) ----------------------------------------------
+	# --- The hand plate (top-left) -------------------------------------------
+	#
+	# The HAND is the headline, not the score. The score is just dice; the
+	# hand is what those dice are WORTH, and it is the thing the player is
+	# chasing. Balatro leads with its hand level for the same reason.
 	var score_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 16))
 	hud_layer.add_child(score_panel)
 
 	var score_vbox := VBoxContainer.new()
-	score_vbox.add_theme_constant_override("separation", 4)
+	score_vbox.add_theme_constant_override("separation", 3)
 	score_panel.add_child(score_vbox)
 
-	# The score, with the hand's multiplier sat beside it. The multiplier
-	# is a separate, gold, big number because it is the thing the player is
-	# chasing — the score is just dice, the multiplier is the game.
+	# The hand, with the multiplier sat beside it. The multiplier is a
+	# separate, gold, big number because it is the thing being chased.
 	var score_row := HBoxContainer.new()
-	score_row.add_theme_constant_override("separation", 10)
+	score_row.add_theme_constant_override("separation", 12)
 	score_vbox.add_child(score_row)
 
-	_total_label = UITheme.make_label("Score: 0", 28, UITheme.CREAM, true)
-	score_row.add_child(_total_label)
+	_hand_label = UITheme.make_label("HAND: NOTHING", 19, UITheme.CREAM, true)
+	score_row.add_child(_hand_label)
+
+	var mult_spacer := Control.new()
+	mult_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	score_row.add_child(mult_spacer)
 
 	_mult_label = UITheme.make_label("x1", 28, UITheme.GOLD, true)
 	score_row.add_child(_mult_label)
 
-	_last_label = UITheme.make_label("Last roll: —", 16, UITheme.DIM)
+	# The next hand up the ladder — what would be worth more. It is the
+	# only instruction the game gives, and it is the whole strategy of a
+	# re-throw: is this die worth spending one of three throws on?
+	_hand_hint_label = UITheme.make_label("", 12, UITheme.DIM)
+	score_vbox.add_child(_hand_hint_label)
+
+	# The score against the target, with a bar between them.
+	#
+	# The bar is the point. "120 / 280" is two numbers and a mental sum; a
+	# bar that fills is the answer at a glance, and it is the one thing on
+	# the HUD that moves every time a die settles.
+	var score_line := HBoxContainer.new()
+	score_line.add_theme_constant_override("separation", 8)
+	score_vbox.add_child(score_line)
+
+	_total_label = UITheme.make_label("0", 22, UITheme.CREAM, true)
+	score_line.add_child(_total_label)
+
+	_score_bar = ProgressBar.new()
+	_score_bar.custom_minimum_size = Vector2(0, 11)
+	_score_bar.show_percentage = false
+	_score_bar.min_value = 0
+	_score_bar.max_value = 100
+	_score_bar.value = 0
+	_score_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_score_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_style_score_bar(_score_bar)
+	score_line.add_child(_score_bar)
+
+	_target_label = UITheme.make_label("/ 0", 15, UITheme.DIM)
+	score_line.add_child(_target_label)
+
+	# The last roll — which face landed and what the stat did to it.
+	_last_label = UITheme.make_label("Last roll: —", 13, UITheme.DIM)
 	score_vbox.add_child(_last_label)
 
 	# Per-die breakdown — which slot contributed what. Without this the
 	# player can't see why the score is what it is, and can't compare a
 	# die's landing against the ones next to it.
-	_breakdown_label = UITheme.make_label("Dice: —", 14, UITheme.DIM)
+	_breakdown_label = UITheme.make_label("Dice: —", 12, UITheme.DIM)
 	score_vbox.add_child(_breakdown_label)
-
-	# THE HAND — what the dice on the table are making. This is the line
-	# the player reads between throws, because it tells them what their
-	# dice are currently worth and (on the hint line below) what they
-	# should be aiming for.
-	_hand_label = UITheme.make_label("HAND: NOTHING", 18, UITheme.CREAM, true)
-	score_vbox.add_child(_hand_label)
-
-	# The next hand up the ladder — what would be worth more. It is the
-	# only instruction the game gives, and it is the whole strategy of a
-	# re-throw: is this die worth spending one of three throws on?
-	_hand_hint_label = UITheme.make_label("", 13, UITheme.DIM)
-	score_vbox.add_child(_hand_hint_label)
 
 	# --- Target panel (top-right) --------------------------------------------
 	# For PRESET_TOP_RIGHT, both anchors are 1.0 so the panel grows leftward
@@ -282,9 +332,6 @@ func _build_hud() -> void:
 	target_vbox.add_theme_constant_override("separation", 4)
 	target_panel.add_child(target_vbox)
 
-	_target_label = UITheme.make_label("Target: %d" % _target, 28, UITheme.CREAM, true)
-	target_vbox.add_child(_target_label)
-
 	# Which blind you are on, and what it does to your dice. Without this
 	# line the player is aiming at a number with no idea why their dice are
 	# scoring strangely — and the blind's rule is the whole reason the
@@ -295,9 +342,9 @@ func _build_hud() -> void:
 	# is the kind — every level holds three blinds in that order.
 	var _blind_row := HBoxContainer.new()
 	_blind_row.add_theme_constant_override("separation", 8)
-	_blind_badge = UITheme.make_icon("blind_small", 24)
+	_blind_badge = UITheme.make_icon("blind_small", 26)
 	_blind_row.add_child(_blind_badge)
-	_blind_label = UITheme.make_label("", 15, UITheme.CREAM)
+	_blind_label = UITheme.make_label("", 15, UITheme.CREAM, true)
 	_blind_label.custom_minimum_size = Vector2(280, 0)
 	_blind_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_blind_row.add_child(_blind_label)
@@ -310,10 +357,13 @@ func _build_hud() -> void:
 	coins_row.add_child(UITheme.make_icon("coin", 24))
 	_coins_label = UITheme.make_label("0", 20, UITheme.GOLD, true)
 	coins_row.add_child(_coins_label)
-	target_vbox.add_child(coins_row)
+
+	var coins_spacer := Control.new()
+	coins_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	coins_row.add_child(coins_spacer)
 
 	# --- Re-throw budget ----------------------------------------------------
-	_retries_label = UITheme.make_label("Re-throws left: 0", 16, UITheme.DIM)
+	_retries_label = UITheme.make_label("Re-throws left: 0", 15, UITheme.CREAM, true)
 	_retries_label.tooltip_text = (
 		"Re-throws are SHARED across all six dice — three for the whole "
 		+ "round, not three each. Every re-throw gives one die a second "
@@ -321,40 +371,30 @@ func _build_hud() -> void:
 		+ "never cost you points. Spend them on the dice that came up "
 		+ "low; a die showing a 6 needs none."
 	)
-	target_vbox.add_child(_retries_label)
+	coins_row.add_child(_retries_label)
+	target_vbox.add_child(coins_row)
 
-	# --- Controls panel (below the score panel, above the inventory) -------
-	# It has to clear the score panel above it. The score panel grew when
-	# the hand line and the next-hand hint were added, so the controls
-	# panel has to start below its new bottom edge — at 146 it clipped
-	# the hint line, which is the one line the player actually reads.
-	var controls_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 172))
+	# --- The controls hint (below the score panel) ---------------------------
+	#
+	# It used to be a seven-line panel taking a quarter of the screen to
+	# explain four things. A player reads the controls once and then never
+	# again, so they belong in the smallest corner of the screen, in the
+	# smallest type that is still readable.
+	var controls_panel := _create_panel(Control.PRESET_TOP_LEFT, Vector2(16, 168))
 	hud_layer.add_child(controls_panel)
 
 	var controls_vbox := VBoxContainer.new()
-	controls_vbox.add_theme_constant_override("separation", 2)
+	controls_vbox.add_theme_constant_override("separation", 1)
 	controls_panel.add_child(controls_vbox)
 	for line in [
-		"Click + drag an inventory slot to throw it",
-		"Left click a die in the arena to re-throw it",
-		"Right click cancel a throw (refunds the slot)",
-		"Re-throws are shared: 3 for the whole round",
+		"drag a die to throw it · click a die to re-throw",
+		"right-click cancels · re-throws are shared",
+		"the round ends by itself: hit the target to win",
 	]:
-		controls_vbox.add_child(UITheme.make_label(line, 14, UITheme.DIM))
-
-	# The round ends by itself. There is no button and no key for it, so the
-	# rule is written out with the rest of the controls. It lives here
-	# rather than in its own panel because the inventory strip owns the
-	# bottom of the screen and the two used to overlap.
-	var sep := HSeparator.new()
-	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	controls_vbox.add_child(sep)
-	for line in [
-		"The round ends by itself:",
-		"clear the target to win the blind,",
-		"or run out of throws and it fails.",
-	]:
-		controls_vbox.add_child(UITheme.make_label(line, 13, Color(1, 1, 1, 0.5)))
+		var hint_line := UITheme.make_label(line, 11, Color(1, 1, 1, 0.45))
+		hint_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint_line.custom_minimum_size = Vector2(268, 0)
+		controls_vbox.add_child(hint_line)
 
 	# --- Inventory strip (bottom-center) -------------------------------------
 	# Six slot buttons that spawn arena dice. Filled slots show their slot
@@ -365,13 +405,13 @@ func _build_hud() -> void:
 	inventory_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	inventory_panel.anchor_left = 0.5
 	inventory_panel.anchor_right = 0.5
-	# Sized for 6 × 100px slots + 5 × 8px gaps + 2 × 16px content margin = 672 wide.
-	# Height fits a 60px slot button + the stat label beneath it, plus the
-	# panel's own 16px content margins.
+	# Sized for 6 × 124px cards + 5 × 8px gaps + 2 × 16px content margin = 816 wide.
+	# Height fits a 76px card + the stat label beneath it, plus the panel's
+	# own 16px content margins.
 	# Anchored on the horizontal center so the strip stays centered at any window size.
 	inventory_panel.offset_left = -408.0
 	inventory_panel.offset_right = 408.0
-	inventory_panel.offset_top = -128.0
+	inventory_panel.offset_top = -144.0
 	inventory_panel.offset_bottom = -16.0
 	hud_layer.add_child(inventory_panel)
 
@@ -383,43 +423,68 @@ func _build_hud() -> void:
 	inventory_panel.add_theme_stylebox_override("panel", inv_style)
 
 	for i in INVENTORY_SIZE:
-		# Each slot is a VBox: the button on top, the stat name underneath.
+		# Each slot is a VBox: the card on top, the stat name underneath.
 		# The stat name is always visible (not just in a tooltip) because the
 		# whole point of a stat layer is that the player can compare their
 		# options before choosing which die to throw.
 		var slot_column := VBoxContainer.new()
-		slot_column.add_theme_constant_override("separation", 2)
+		slot_column.add_theme_constant_override("separation", 3)
 		inventory_container.add_child(slot_column)
 
-		var slot := Button.new()
 		var variant_id := _variant_id_for_slot(i)
-		slot.custom_minimum_size = Vector2(124, 60)
-		slot.text = _variant_name_for_slot(i)
-		# The die's own icon, drawn beside its name. The button's own icon
-		# property is used rather than a child control, because a child that
-		# takes mouse events would swallow the click that starts the drag.
-		slot.icon = DiceVariants.get_icon(variant_id)
-		slot.expand_icon = false
-		slot.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		# Pixel art must not be blurred.
-		slot.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var accent: Color = DiceVariants.get_accent(variant_id)
+
+		# The card is a reactive button: hovering springs it up, lights a
+		# halo in the die's OWN colour and sweeps a shine across the face.
+		# These six are the dice the player is about to throw, so they are
+		# the most-touched things on the screen and worth the treatment.
+		var slot := ReactiveBtn.new()
+		slot.custom_minimum_size = Vector2(124, 76)
+		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slot.pop_scale = 1.04
+		slot.glow_colour = accent.lightened(0.15)
+		slot.glow_strength = 0.7
 		slot.tooltip_text = "%s — %s: %s" % [
 			DiceVariants.get_display_name(variant_id),
 			DiceStats.get_stat_name(variant_id),
 			DiceStats.get_stat_text(variant_id),
 		]
-		slot.add_theme_font_size_override("font_size", 14)
-		slot.add_theme_color_override("font_color", UITheme.CREAM)
-		slot.add_theme_color_override("font_hover_color", UITheme.CREAM)
-		slot.add_theme_color_override("font_pressed_color", UITheme.CREAM)
+		slot.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+		# The card's contents. A Button is not a Container, so this child is
+		# anchored to the button's rect rather than laid out by it.
+		var slot_box := VBoxContainer.new()
+		slot_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+		slot_box.alignment = BoxContainer.ALIGNMENT_CENTER
+		slot_box.add_theme_constant_override("separation", 0)
+		# IGNORE, so a click lands on the card and starts the drag rather
+		# than being swallowed by the icon.
+		slot_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot.add_child(slot_box)
+
+		# The die's own icon, big, over its name.
+		var icon := TextureRect.new()
+		icon.texture = DiceVariants.get_icon(variant_id)
+		icon.custom_minimum_size = Vector2(44, 44)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		# Pixel art must not be blurred.
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_box.add_child(icon)
+
+		var name_label := UITheme.make_label(
+			_variant_name_for_slot(i), 12, accent.lightened(0.25), true)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_box.add_child(name_label)
+
 		# Filled slot style — a card tinted with the variant's accent color,
 		# so the player can tell at a glance which die is in which slot. The
 		# tint is dark on purpose: the name is printed on it in a light
 		# colour, and a saturated accent under light text is unreadable.
-		var accent: Color = DiceVariants.get_accent(variant_id)
-		var filled := UITheme.card(accent.darkened(0.68), accent.darkened(0.3), 6, 8)
-		# Room for the icon, so the name does not sit on top of it.
-		filled.set_content_margin(SIDE_LEFT, 42)
+		var filled := UITheme.card(accent.darkened(0.68), accent.darkened(0.3), 6, 6)
 		slot.add_theme_stylebox_override("normal", filled)
 		var hover := filled.duplicate() as StyleBoxFlat
 		hover.bg_color = accent.darkened(0.55)
@@ -428,13 +493,13 @@ func _build_hud() -> void:
 		pressed.bg_color = accent.darkened(0.4)
 		slot.add_theme_stylebox_override("pressed", pressed)
 		# Empty slot style — outline only, transparent fill, hidden number.
-		var empty := UITheme.card(Color(0, 0, 0, 0.25), Color(1, 1, 1, 0.3), 6, 8)
-		empty.set_content_margin(SIDE_LEFT, 42)
+		var empty := UITheme.card(Color(0, 0, 0, 0.25), Color(1, 1, 1, 0.3), 6, 6)
 		slot.add_theme_stylebox_override("disabled", empty)
-		# Hide the disabled state text rather than letting it draw at default alpha.
 		slot.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0))
 		slot_column.add_child(slot)
 		_inventory_buttons.append(slot)
+		_inventory_icons.append(icon)
+		_inventory_name_labels.append(name_label)
 		DieCard.attach(slot, _die_card, variant_id)
 
 		# Stat name under the button — the die's mechanical edge, visible
@@ -488,6 +553,13 @@ func _create_panel(preset: int, margin: Vector2) -> PanelContainer:
 		panel.offset_top = margin.y
 		panel.offset_right = -margin.x
 		panel.offset_bottom = 90.0
+	elif preset == Control.PRESET_BOTTOM_LEFT:
+		# Both vertical anchors land at 1.0 (the bottom edge), so the
+		# panel has to be given a NEGATIVE height to sit above it.
+		panel.offset_left = margin.x
+		panel.offset_right = margin.x + 300.0
+		panel.offset_top = -margin.y - 92.0
+		panel.offset_bottom = -margin.y
 	# PRESET_BOTTOM_LEFT is unused now (inventory strip took that corner),
 	# but kept here as a defensive default so a stray preset doesn't 0-width.
 
@@ -598,13 +670,20 @@ func _update_slot_ui(slot_index: int) -> void:
 	var slot := _inventory_buttons[slot_index]
 	if _inventory_available[slot_index]:
 		slot.disabled = false
-		slot.text = _variant_name_for_slot(slot_index)
-		slot.icon = DiceVariants.get_icon(_variant_id_for_slot(slot_index))
+		if slot_index < _inventory_name_labels.size():
+			_inventory_name_labels[slot_index].text = _variant_name_for_slot(slot_index)
+			_inventory_name_labels[slot_index].modulate.a = 1.0
+		if slot_index < _inventory_icons.size():
+			_inventory_icons[slot_index].texture = \
+				DiceVariants.get_icon(_variant_id_for_slot(slot_index))
+			_inventory_icons[slot_index].modulate.a = 1.0
 	else:
 		slot.disabled = true
-		slot.text = ""
 		# A spent slot shows nothing at all — not a ghost of the die.
-		slot.icon = null
+		if slot_index < _inventory_name_labels.size():
+			_inventory_name_labels[slot_index].text = ""
+		if slot_index < _inventory_icons.size():
+			_inventory_icons[slot_index].texture = null
 	# Dim the stat label to match the spent slot, so the strip reads as
 	# "this one is gone" at a glance.
 	if slot_index < _inventory_stat_labels.size():
@@ -837,7 +916,9 @@ func _sum_slot_best() -> int:
 
 # Refresh every score-related label.
 func _update_hud() -> void:
-	_total_label.text = "Score: %d / %d" % [_displayed_score, _target]
+	_total_label.text = str(_displayed_score)
+	_target_label.text = "/ %d" % _target
+	_update_score_bar()
 	_last_label.text = _format_last_roll(_last_faces, _last_roll, _last_notes)
 	_breakdown_label.text = _format_breakdown()
 	_update_hand_labels()
@@ -851,7 +932,45 @@ func _update_hud() -> void:
 			"font_color", UITheme.blind_colour(RunState.blind_index).lightened(0.45)
 		)
 	_coins_label.text = str(RunState.coins)
-	_retries_label.text = "Re-throws left: %d" % _retries_left
+	_retries_label.text = "Re-throws: %d" % _retries_left
+	# The re-throw budget is the resource you spend, and running out of it
+	# is the thing that ends a round badly — so the line goes red when it
+	# hits zero, and the player does not have to read it to notice.
+	_retries_label.add_theme_color_override(
+		"font_color",
+		UITheme.RED.lightened(0.2) if _retries_left <= 0 else UITheme.CREAM
+	)
+
+
+## The score bar: the score against the target.
+##
+## It is the fastest read on the HUD — "how close am I" without doing the
+## sum — and it slides to its new value rather than jumping, so a die
+## settling is something you SEE.
+func _update_score_bar() -> void:
+	if _score_bar == null:
+		return
+	var ratio := clampf(float(_displayed_score) / float(maxi(1, _target)), 0.0, 1.0)
+	# Gold while you are short of the target, green once you are past it.
+	_style_score_bar(_score_bar,
+		UITheme.GREEN if _displayed_score >= _target else UITheme.GOLD)
+	var tween := _score_bar.create_tween()
+	tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_score_bar, "value", ratio * 100.0, 0.45)
+
+
+## The score bar's faces.
+func _style_score_bar(bar: ProgressBar, colour: Color = UITheme.GOLD) -> void:
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color(0.05, 0.05, 0.08)
+	background.border_color = Color(0.26, 0.23, 0.31)
+	background.set_border_width_all(1)
+	background.set_corner_radius_all(4)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = colour
+	fill.set_corner_radius_all(4)
+	bar.add_theme_stylebox_override("background", background)
+	bar.add_theme_stylebox_override("fill", fill)
 
 
 ## The hand line and the multiplier badge.
