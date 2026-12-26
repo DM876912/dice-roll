@@ -31,6 +31,7 @@ godot --headless res://tests/test_economy.tscn
 | Action | Input |
 |---|---|
 | Start the game | **PLAY** button, **Space**, or **Enter** |
+| Open the options | **OPTIONS** button |
 | Quit | **QUIT** button |
 
 ## The Loop
@@ -67,7 +68,15 @@ Score points by rolling the dice. Reach the round's target and a "Target reached
 
 ## Main Menu
 
-A placeholder menu loads at startup with title, subtitle, a dashed `[ custom art slot ]` zone for art TBD, and PLAY / QUIT buttons. Space / Enter also starts the game from the menu. The whole layout is built programmatically in `main_menu.gd._ready()` — same pattern as the in-game HUD — so it's easy to iterate on while the design is in flux. When custom art arrives, swap the dashed-border placeholder for the new art node and tweak sizes in `ART_PLACEHOLDER_SIZE`.
+The menu is a **3D room with the game's own dice falling through it**. `main_menu.tscn` is a `Node3D`: a camera, two directional lights, a felt wall at the back, and the rain — the real dice mesh, dressed in the real variant materials, tumbling down in front of the wall and recycling when they leave the frame. The interface sits over the top of it in a `CanvasLayer`.
+
+**The title is drawn, not typed.** `tools/make_title_art.py` renders "DICE ROLL" as a wordmark — gold gradient letters, a heavy ink outline, a dark extrusion and a top bevel — and a soft gold halo behind it breathes slowly. The OPTIONS screen gets the same treatment with its own wordmark.
+
+**The buttons react.** Hovering a menu button springs it up a few percent, lights a gold outline behind it and sends a shine sweeping diagonally across its face; pressing it squashes and clicks. See `menu_button.gd`.
+
+**No dead space.** The old menu had an empty gold frame waiting for art that never arrived, which read as something broken. That frame now holds **YOUR DICE** — the six dice in the player's current loadout, in their own icon art — so the middle of the screen shows something the player actually wants to look at, and it changes as the run goes on.
+
+Space / Enter also starts the game from the menu. The whole layout is built programmatically in `main_menu.gd._ready()` — same pattern as the in-game HUD — so it's easy to iterate on while the design is in flux.
 
 ## Dice Variants
 
@@ -182,8 +191,14 @@ a typo can never crash the game or silently buff a die.
 
 ```
 project.godot       — Godot project config (main scene, physics, rendering)
-main_menu.tscn      — main menu scene (placeholder UI; loaded at startup)
-main_menu.gd        — menu script: builds title, art slot, PLAY/QUIT buttons
+main_menu.tscn      — main menu scene: 3D room (camera, lights, felt wall,
+                      falling dice) + a CanvasLayer for the interface
+main_menu.gd        — menu script: builds the wordmark, the status pill,
+                      the YOUR DICE strip and the PLAY/OPTIONS/QUIT buttons
+menu_button.gd      — menu button with the hover treatment: spring, glow,
+                      shine sweep, click
+menu_dice_rain.gd   — the falling dice behind the menu
+menu_backdrop.gd    — the felt wall, resized to fit the window
 World.tscn          — game scene: 3D world (floor + walls), camera, lighting, HUD
 die.tscn            — die prefab: RigidBody3D + GLB model + box collision
 die.gd              — die physics: drag-toss from arena OR inventory, face

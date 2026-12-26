@@ -1,24 +1,68 @@
 extends Control
-
-# Main menu — placeholder for now. Art + polish TBD.
-# Built entirely in _ready() (matches the in-game HUD pattern in world.gd)
-# so the layout lives in code, not in scattered .tscn nodes. Easier to
-# iterate on while the design is in flux.
+## The main menu — a dark room with real dice falling behind the UI.
+##
+## The menu used to be a flat 2D screen: a repeating felt pattern with a
+## column of buttons floating on it. It read as a form, not a place.
+##
+## Now the background is a real 3D room (see main_menu.tscn): a felt wall
+## with the game's own dice tumbling down in front of it, lit from one
+## side. The interface floats over the top of that in a CanvasLayer.
+##
+## The layout is built in code — the same pattern as the shop and the
+## arena HUD — so it is easy to iterate on while the design is in flux.
+##
+## The one thing that is NOT here any more is the placeholder art slot.
+## The old menu had an empty gold frame waiting for art to arrive, and an
+## empty frame in the middle of a screen reads as a bug. It is now the
+## player's own dice: the six they are taking into the next round, which
+## is worth looking at and fills the space with something real. The frame
+## and its place in the column are kept, so art can still drop in there.
 
 const GAME_SCENE := "res://shop.tscn"
 const UITheme = preload("res://ui_theme.gd")
+const DiceVariants = preload("res://dice_variants.gd")
+const MenuBtn = preload("res://menu_button.gd")
 
-# Size of the custom-art slot placeholder. The real title art will replace
-# this rect — leaving it as a clearly-bordered empty zone for now so it's
-# obvious where the custom work goes.
-const ART_PLACEHOLDER_SIZE := Vector2(220, 130)
+## The wordmark, drawn as art rather than typed (tools/make_title_art.py).
+const TITLE_LOGO := "res://art/ui/title_logo.png"
+const OPTIONS_LOGO := "res://art/ui/options_logo.png"
+## The soft halo that sits behind the wordmark.
+const LOGO_GLOW := "res://art/ui/logo_glow.png"
 
-# Options sub-menu constants. Section panels share a fixed width so all
-# rows align; the panel background matches the secondary-button color
-# for visual consistency with the rest of the menu.
+## How wide the wordmark is on screen. The PNG is 1275x214, so this is
+## roughly a 2x downscale — crisp on a big screen, and it is the widest
+## thing in the column, which is what stops the layout feeling narrow.
+const TITLE_WIDTH := 620.0
+const OPTIONS_TITLE_WIDTH := 340.0
+
+## How tall the halo is compared with the logo. A wide, short ellipse of
+## light behind the letters reads as a lamp; a circle reads as a sticker.
+##
+## It is also the title's HEIGHT in the column, so it is not free: the
+## logo sits centred in a box this many times its own height, and every
+## extra bit of that is empty space in the middle of the screen.
+const GLOW_WIDTH := 1.0
+const GLOW_HEIGHT := 1.55
+
+## The buttons. PLAY is the big one and the only gold one; the others are
+## smaller and dark so they never compete with it.
+const PLAY_SIZE := Vector2(300, 64)
+const SECONDARY_SIZE := Vector2(258, 54)
+const TERTIARY_SIZE := Vector2(226, 48)
+
+## How many dice to show in the "your dice" strip. It is the size of a
+## loadout, so it is always full.
+const LOADOUT_SLOTS := 6
+
+## The size of one die in the strip. The icons are 32x32 pixel art, so
+## this is exactly 2x — the pixels stay square and crisp.
+const DIE_ICON_SIZE := 64
+
+# --- Options panel constants -------------------------------------------------
+# Section panels share a fixed width so all rows align; the panel
+# background matches the secondary-button color for visual consistency
+# with the rest of the menu.
 const SECTION_PANEL_WIDTH := 460
-const PANEL_BG := Color(0.08, 0.08, 0.12, 0.85)
-const PANEL_CORNER_RADIUS := 8
 const PANEL_PADDING := 16
 
 # --- State ------------------------------------------------------------------
@@ -37,15 +81,7 @@ var _options_vbox: VBoxContainer
 func _ready() -> void:
 	# The pixel font and the gold buttons come from the shared theme.
 	theme = UITheme.build_theme()
-	_build_background()
 	_build_menu()
-
-
-# The menu's floor: the same patterned felt as the shop, so the two
-# screens read as one game.
-func _build_background() -> void:
-	var bg := UITheme.make_background()
-	add_child(bg)
 
 
 # Build the menu — main menu and options panel, each wrapped in its own
@@ -66,73 +102,63 @@ func _build_menu() -> void:
 	# --- Main menu content --------------------------------------------------
 	# SIZE_EXPAND_FILL makes the vbox match the scroll viewport's width.
 	# Combined with alignment = CENTER, children that are smaller than the
-	# vbox (buttons, art slot, labels) center horizontally. When content
+	# vbox (buttons, title, labels) center horizontally. When content
 	# height exceeds the viewport, the scroll engages naturally.
 	# (Earlier I tried SIZE_SHRINK_CENTER expecting shrink-to-fit + center
-	# inside the scroll viewport — it doesn't reliably center inside a
+	# inside a scroll viewport — it doesn't reliably center inside a
 	# ScrollContainer, the vbox pinned to top-left, and the inactive
 	# options scroll on top blocked all input. This combo fixes both.)
 	_main_vbox = VBoxContainer.new()
-	_main_vbox.add_theme_constant_override("separation", 18)
+	_main_vbox.add_theme_constant_override("separation", 12)
 	_main_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_main_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_main_scroll.add_child(_main_vbox)
 
 	# --- Title ---------------------------------------------------------------
-	# The title sits on a gold plaque rather than floating as loose text.
-	var title_plaque := UITheme.make_title("DICE ROLL", 48)
-	_main_vbox.add_child(title_plaque)
+	# The wordmark is a drawn logo, not a typed label: gold letters with a
+	# heavy ink outline, a dark extrusion and a bevel, so it reads as a
+	# title rather than as a heading.
+	_main_vbox.add_child(_make_logo(TITLE_LOGO, TITLE_WIDTH))
 
 	# --- Subtitle ------------------------------------------------------------
-	var subtitle := UITheme.make_label("A 3D dice-tossing game", 16, UITheme.DIM)
+	# Bright enough to read against the falling dice behind it -- the
+	# old DIM grey disappeared into the background.
+	var subtitle := UITheme.make_label("A 3D dice-tossing game", 16, UITheme.CREAM)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main_vbox.add_child(subtitle)
 
 	# --- Progress ------------------------------------------------------------
 	# Coins and round number, so the menu shows how far the run has got.
-	# The shop is where you spend them.
-	var progress_row := HBoxContainer.new()
-	progress_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	progress_row.add_theme_constant_override("separation", 8)
-	progress_row.add_child(UITheme.make_icon("coin", 24))
-	progress_row.add_child(UITheme.make_label(
-		"%s  ·  Blind %d / %d  ·  %d coins" % [
-			RunState.current_level_name(),
-			RunState.blind_number(),
-			RunState.total_blinds(),
-			RunState.coins,
-		], 15, UITheme.GOLD, true))
-	_main_vbox.add_child(progress_row)
+	# The shop is where you spend them. It sits in a dark pill so it reads
+	# as a status bar rather than as another line of body text.
+	_main_vbox.add_child(_make_progress_pill())
 
-	_main_vbox.add_child(UITheme.make_rule())
-
-	# --- Art placeholder -----------------------------------------------------
-	# Where Daniel's custom art will go — a card back in a gold frame, so
-	# the slot reads as a real element rather than an empty box.
-	_main_vbox.add_child(_make_art_placeholder())
+	# --- Your dice -----------------------------------------------------------
+	# The six dice in the current loadout. This is the old art slot: the
+	# same framed strip in the same place in the column, but showing
+	# something the player actually wants to look at.
+	_main_vbox.add_child(_make_loadout_strip())
 
 	# --- Buttons -------------------------------------------------------------
-	# Primary (PLAY) is bigger + uses the same blue accent as the inventory
-	# slot buttons in-world, so the menu feels like part of the same app.
+	# Primary (PLAY) is bigger + uses the same gold as the shop's START.
 	# OPTIONS (secondary) sits between, sub-leading to the options panel.
 	# QUIT is smaller and muted so it doesn't compete.
-	var play_btn := _make_button("PLAY", 240, 56, true)
+	var play_btn := _make_button("PLAY", PLAY_SIZE, true)
 	play_btn.pressed.connect(_on_play_pressed)
 	_main_vbox.add_child(play_btn)
 
-	var options_btn := _make_button("OPTIONS", 220, 48, false)
+	var options_btn := _make_button("OPTIONS", SECONDARY_SIZE, false)
 	options_btn.pressed.connect(_show_options)
 	_main_vbox.add_child(options_btn)
 
-	var quit_btn := _make_button("QUIT", 180, 44, false)
+	var quit_btn := _make_button("QUIT", TERTIARY_SIZE, false)
 	quit_btn.pressed.connect(_on_quit_pressed)
 	_main_vbox.add_child(quit_btn)
 
 	# --- Footer note ---------------------------------------------------------
-	# Subtle reminder that this is a placeholder. Alpha 0.4 keeps it out of
-	# the way but visible — Daniel will see it on every playtest until he
-	# replaces the menu.
-	var footer := UITheme.make_label("placeholder menu — art and polish TBD", 12, Color(1, 1, 1, 0.4))
+	# A hint rather than a disclaimer — the old one said "placeholder
+	# menu, art TBD", which is a note to the developer, not to the player.
+	var footer := UITheme.make_label("press SPACE or ENTER to play", 13, Color(1, 1, 1, 0.62))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_main_vbox.add_child(footer)
 
@@ -148,32 +174,159 @@ func _build_menu() -> void:
 	_options_scroll.add_child(_options_vbox)
 
 
-func _make_art_placeholder() -> Control:
-	# A card back in a gold frame. It used to be an empty dashed box with
-	# "[ custom art slot ]" in it, which read as an unfinished UI element.
-	#
-	# SHRINK_CENTER, or the gold frame stretches the full width of the
-	# menu: a PanelContainer inside an expanding VBox takes all the space
-	# it is offered, which turned the frame into a gold banner across the
-	# screen.
-	var rect := PanelContainer.new()
-	rect.custom_minimum_size = ART_PLACEHOLDER_SIZE
-	rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	rect.add_theme_stylebox_override("panel", UITheme.panel("gold", 10))
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+# --- The title --------------------------------------------------------------
 
-	var art := UITheme.make_icon("card_back", 110)
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rect.add_child(art)
-	return rect
+# The wordmark, with a soft halo of light behind it.
+#
+# The halo is a wide ellipse of gold, and it breathes slowly, so the
+# title is the one thing on screen that is never quite still. The logo
+# itself is drawn art (tools/make_title_art.py): gold letters with a
+# heavy ink outline, a dark extrusion and a bevel.
+func _make_logo(texture_path: String, width: float) -> Control:
+	var texture := load(texture_path)
+	if texture == null:
+		# Missing art should not take the menu down; fall back to a label.
+		var fallback := UITheme.make_label("DICE ROLL", 48, UITheme.GOLD, true)
+		fallback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		return fallback
+
+	var ratio := float(texture.get_height()) / float(texture.get_width())
+	var height := width * ratio
+
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(width, height * GLOW_HEIGHT)
+	# SHRINK_CENTER so the holder keeps the width it was given instead of
+	# stretching across the column, and SHRINK_CENTER vertically so the
+	# vbox cannot hand it extra height and push the logo off centre.
+	holder.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var glow := TextureRect.new()
+	glow.texture = load(LOGO_GLOW)
+	glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	# STRETCH_SCALE, not KEEP_ASPECT: the radial glow is stretched into a
+	# wide ellipse, which is what a lamp behind the logo looks like.
+	glow.stretch_mode = TextureRect.STRETCH_SCALE
+	glow.position = Vector2.ZERO
+	glow.size = Vector2(width, height * GLOW_HEIGHT)
+	glow.modulate = Color(1.0, 0.82, 0.36, 0.30)
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(glow)
+
+	var logo := TextureRect.new()
+	logo.texture = texture
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.position = Vector2(0, (height * GLOW_HEIGHT - height) * 0.5)
+	logo.size = Vector2(width, height)
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(logo)
+
+	# The glow breathes. A short tween on a loop is cheaper than animating
+	# it by hand every frame, and it stops by itself when the node dies.
+	var tween := glow.create_tween()
+	tween.set_loops()
+	tween.tween_property(glow, "modulate:a", 0.52, 1.9).set_trans(Tween.TRANS_SINE)
+	tween.tween_property(glow, "modulate:a", 0.24, 1.9).set_trans(Tween.TRANS_SINE)
+
+	return holder
 
 
-func _make_button(text: String, width: int, height: int, primary: bool) -> Button:
-	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(width, height)
+# --- The status pill ---------------------------------------------------------
+
+# A dark pill holding the coin icon and the run's progress. The pill keeps
+# the line from floating loose in the column and gives the eye a resting
+# point between the title and the buttons.
+func _make_progress_pill() -> Control:
+	var pill := PanelContainer.new()
+	pill.add_theme_stylebox_override("panel", UITheme.panel("dark", 10))
+	pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	row.add_child(UITheme.make_icon("coin", 24))
+	row.add_child(UITheme.make_label(
+		"%s  ·  Blind %d / %d  ·  %d coins" % [
+			RunState.current_level_name(),
+			RunState.blind_number(),
+			RunState.total_blinds(),
+			RunState.coins,
+		], 15, UITheme.GOLD, true))
+	pill.add_child(row)
+	return pill
+
+
+# --- Your dice ---------------------------------------------------------------
+
+# The six dice in the current loadout, in a gold frame.
+#
+# This replaces the old empty art slot. An empty frame in the middle of a
+# menu reads as something broken; six dice the player chose reads as
+# something deliberate, and it is the one piece of the menu that changes
+# as the run goes on.
+func _make_loadout_strip() -> Control:
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", UITheme.panel("gold", 8))
+	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	frame.add_child(vbox)
+
+	var caption := UITheme.make_label("YOUR DICE", 12, UITheme.TEXT_DARK, true)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(caption)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	vbox.add_child(row)
+
+	for i in LOADOUT_SLOTS:
+		row.add_child(_make_die_slot(i))
+
+	return frame
+
+
+# One die in the strip: the variant's own icon, on a dark tile. A slot
+# with no die in it (an empty loadout) shows the card back, which is the
+# same "nothing here yet" picture the shop uses.
+func _make_die_slot(index: int) -> Control:
+	var slot := PanelContainer.new()
+	slot.add_theme_stylebox_override("panel", UITheme.card(Color(0.09, 0.09, 0.13), UITheme.INK, 6, 3))
+
+	var texture: Texture2D = null
+	if index < RunState.loadout.size():
+		texture = DiceVariants.get_icon(RunState.loadout[index])
+	if texture == null:
+		texture = UITheme.tex("card_back")
+
+	var icon := TextureRect.new()
+	icon.texture = texture
+	icon.custom_minimum_size = Vector2(DIE_ICON_SIZE, DIE_ICON_SIZE)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_child(icon)
+	return slot
+
+
+# --- Buttons -----------------------------------------------------------------
+
+# A menu button with the hover treatment: a springy scale pop, a gold
+# outline glowing out from behind it, and a shine that sweeps across the
+# face once. See menu_button.gd.
+#
+# The button is a child of the vbox, so it centres itself — that is what
+# SIZE_SHRINK_CENTER does, and without it the button stretches to the
+# full width of the column.
+func _make_button(text: String, size: Vector2, primary: bool) -> Button:
+	var btn := MenuBtn.new()
+	btn.custom_minimum_size = size
 	btn.text = text
-	# SHRINK_CENTER so the button keeps the width it was given instead of
-	# stretching across the menu.
 	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	# Primary is gold — the same button the shop's START uses. Secondary is
 	# the dark one, so it doesn't compete with the main action.
@@ -217,9 +370,9 @@ func _build_options_panel() -> VBoxContainer:
 	vbox.add_theme_constant_override("separation", 16)
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 
-	# Title — same gold plaque as the main menu title for consistency.
-	var title_plaque := UITheme.make_title("OPTIONS", 40)
-	vbox.add_child(title_plaque)
+	# Title — the same drawn treatment as the main menu, so the two screens
+	# belong together.
+	vbox.add_child(_make_logo(OPTIONS_LOGO, OPTIONS_TITLE_WIDTH))
 
 	# Section panels.
 	vbox.add_child(_build_audio_panel())
@@ -227,10 +380,10 @@ func _build_options_panel() -> VBoxContainer:
 	vbox.add_child(_build_controls_panel())
 	vbox.add_child(_build_gameplay_panel())
 
-	# BACK button — primary styling (blue accent) so it's the prominent
-	# action on this screen. It's the only navigation action the player
-	# can take here, so making it muted would be misleading.
-	var back := _make_button("BACK", 220, 52, true)
+	# BACK button — primary styling (gold) so it's the prominent action on
+	# this screen. It's the only navigation action the player can take
+	# here, so making it muted would be misleading.
+	var back := _make_button("BACK", PLAY_SIZE, true)
 	back.pressed.connect(_show_main_menu)
 	vbox.add_child(back)
 
